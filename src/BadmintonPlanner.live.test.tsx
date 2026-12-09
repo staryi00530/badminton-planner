@@ -841,6 +841,70 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.queryByRole('group',{name:'Level for P1'})).not.toBeInTheDocument();
   });
 
+  it('keeps pasted guests on the roster without automatically banking them', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<BadmintonPlanner />);
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
+    await user.click(screen.getByText('Paste roster', { exact: true }));
+    await user.click(screen.getByLabelText('Paste attendee list'));
+    await user.paste('Chelsey\nSkye ( suebin +2 )\nKahn( suebin+1 )\nSuebin +3');
+    await user.click(screen.getByRole('button', { name: 'Preview names' }));
+    await user.click(screen.getByRole('button', { name: 'Replace roster with 4 players' }));
+    expect(JSON.parse(localStorage.getItem('bp-players')!).map((p: Player) => p.name))
+      .toEqual(['Chelsey', 'Skye', 'Kahn', 'Suebin +3']);
+    const bank = JSON.parse(localStorage.getItem('bp-player-history')!).map((p: Player) => p.name);
+    expect(bank).toContain('Chelsey');
+    for (const guest of ['Skye', 'Kahn', 'Suebin +3']) expect(bank).not.toContain(guest);
+
+    unmount();
+    render(<BadmintonPlanner />);
+    const reloadedGuests: Player[] = JSON.parse(localStorage.getItem('bp-players')!);
+    expect(reloadedGuests.filter(player => player.sessionGuest).map(player => player.name))
+      .toEqual(['Skye', 'Kahn', 'Suebin +3']);
+    expect(JSON.parse(localStorage.getItem('bp-player-history')!)).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Skye' }),
+    ]));
+  });
+
+  it('manages roster and bank-only levels in an admin tab', async () => {
+    window.ADMIN_PIN = '1234';
+    localStorage.setItem('bp-player-history', JSON.stringify([{ name: 'Bank only', gender: 'F', level: 3 }]));
+    const { unmount } = render(<BadmintonPlanner />);
+    expect(screen.queryByRole('button', { name: 'Levels' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle('Click to unlock score entry'));
+    fireEvent.change(screen.getByPlaceholderText('PIN'), { target: { value: '1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Levels' }));
+    const setLevel = (name: string, value: string) =>
+      fireEvent.click(within(screen.getByRole('group', { name: `Level for ${name}` })).getByRole('button', { name: value }));
+    setLevel('P1', '5');
+    setLevel('Bank only', '4');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a player' }), { target: { value: 'Bank only' } });
+    const exportLink = screen.getByRole('link', { name: 'Export CSV' });
+    expect(exportLink).toHaveAttribute('download', 'badminton-player-levels.csv');
+    const csv = decodeURIComponent(exportLink.getAttribute('href')!.split(',')[1]!);
+    expect(csv).toContain('"Bank only","F",4');
+    expect(csv).toContain('"P1","M",5');
+    expect(JSON.parse(localStorage.getItem('bp-player-history')!)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'P1', level: 5 }),
+      expect.objectContaining({ name: 'Bank only', level: 4 }),
+    ]));
+    expect(JSON.parse(localStorage.getItem('bp-players')!)).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Bank only' }),
+    ]));
+
+    unmount();
+    render(<BadmintonPlanner />);
+    expect(screen.getByRole('button', { name: 'Levels' })).toHaveAttribute('aria-current', 'page');
+    expect(within(screen.getByRole('group', { name: 'Level for Bank only' })).getByRole('button', { name: '4' }))
+      .toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTitle('Click to lock score entry'));
+    expect(screen.queryByRole('button', { name: 'Levels' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Level for Bank only' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Export CSV' })).not.toBeInTheDocument();
+  });
+
   it('keeps the device-only mode and level guidance visible across Live and Setup', async () => {
     const user = userEvent.setup();
     render(<BadmintonPlanner />);

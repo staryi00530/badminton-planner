@@ -1,12 +1,13 @@
 import AnnounceNameButton from './AnnounceNameButton';
-import { newPlayerId, resolvePlayerIdentity } from '../utils/playerIdentity';
+import PlayerLevelControl from './PlayerLevelControl';
+import { newPlayerId, uniqueRosterPlayers } from '../utils/playerIdentity';
 import { Fragment, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { C, DEFAULT_PLAYERS, FONT } from '../constants';
 import type { Player, StaggerMode, WinLossMap } from '../types';
 import type { Gender } from '../algorithm/types';
 import { sortPlayerIndicesForDisplay } from '../utils/sortPlayers';
-import { ignoredRosterLines, parseRosterPaste, type ParsedRosterEntry } from '../utils/rosterPaste';
+import { ignoredRosterLines, parseRosterPaste, type ImportedPlayer, type ParsedRosterEntry } from '../utils/rosterPaste';
 
 type PlayerField = 'name' | 'gender' | 'level' | 'group' | 'availFrom' | 'availTo' | 'leavesAt';
 type PlayerFieldValue = string | number | null;
@@ -42,7 +43,7 @@ interface PlayerListProps {
   setGenderInput: (value: 'M' | 'F') => void;
   setLevelInput?: (value: 1 | 2 | 3 | 4 | 5) => void;
   addPlayer: () => void;
-  addImportedPlayers: (entries: Array<Pick<Player, 'id' | 'aliases' | 'statsKey' | 'name' | 'gender' | 'level'>>) => void;
+  addImportedPlayers: (entries: ImportedPlayer[]) => void;
   addSelectedFromBank: (entries: Array<Pick<Player, 'id' | 'aliases' | 'statsKey' | 'name' | 'gender' | 'level'>>) => void;
   addToBank: (name: string, gender: 'M' | 'F') => void;
   removeFromHistory: (name: string) => void;
@@ -88,6 +89,12 @@ interface ImportPreviewRow {
 
 function rosterNameKey(name: string) {
   return name.toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+type SavedRosterPlayer = PlayerListProps['playerHistory'][number];
+
+function existingMapping(player: SavedRosterPlayer) {
+  return `existing:${player.id ?? `${rosterNameKey(player.name)}:${player.gender}`}`;
 }
 
 export default function PlayerList({
@@ -165,23 +172,19 @@ export default function PlayerList({
     setBankNameInput('');
   };
 
-  const findKnownPlayer = (name: string, genderHint: Gender | null) => {
-    const candidates=[...players,...playerHistory].filter(p=>!genderHint||p.gender===genderHint);
-    // Prefer bank records carrying persistent identity over unmigrated UI inputs.
-    return resolvePlayerIdentity(name, [...new Map(candidates.map(p=>[p.id??p.name,p])).values()]);
-  };
+  const mappingOptions = uniqueRosterPlayers([...players, ...playerHistory]);
 
   const makePreviewRow = (parsed: ParsedRosterEntry, id: number, useNamedGuest = true): ImportPreviewRow => {
     const rawName = useNamedGuest ? parsed.name : parsed.fallbackName ?? parsed.name;
     const genderHint = useNamedGuest ? parsed.genderHint : parsed.fallbackGenderHint ?? null;
-    const known = findKnownPlayer(rawName, genderHint);
+    const matches = mappingOptions.filter(player =>
+      (!genderHint || player.gender === genderHint) &&
+      [player.name, ...(player.aliases ?? [])].some(alias => rosterNameKey(alias) === rosterNameKey(rawName)));
+    const known = matches.length === 1 ? matches[0] : undefined;
     const name = known?.name ?? rawName;
-    const matches=[...players,...playerHistory].filter(player=>
-      (!genderHint || player.gender===genderHint) && [player.name,...(player.aliases??[])].some(alias=>rosterNameKey(alias)===rosterNameKey(rawName)));
-    const ambiguous=new Set(matches.map(player=>player.id??`${rosterNameKey(player.name)}:${player.gender}`)).size>1;
     return {
       id,
-      mapping: ambiguous ? 'unresolved' : known ? `existing:${known.id ?? known.name}` : 'new',
+      mapping: matches.length > 1 ? 'unresolved' : known ? existingMapping(known) : 'new',
       parsed,
       name,
       gender: known?.gender ?? genderHint ?? defaultImportGender,
@@ -199,15 +202,34 @@ export default function PlayerList({
   };
 
   const applyRosterPaste = () => {
-    if (!importPreview.some(row=>row.mapping!=='ignore') || importPreview.some(row=>row.mapping==='unresolved')) return;
-    const entries = importPreview
-      .filter(row=>row.mapping!=='ignore')
-      .map(row => {
-        const {name,gender,level,mapping}=row;
-        const saved=mapping.startsWith('existing:') ? [...playerHistory,...players].find(p=>(p.id??p.name)===mapping.slice(9)) : undefined;
-        return saved ? { ...(saved.id?{id:saved.id}:{}), ...(saved.statsKey?{statsKey:saved.statsKey}:{}), ...(saved.aliases?{aliases:saved.aliases}:{}), name:saved.name, gender:saved.gender, level:saved.level??3, ...(row.parsed.name!==saved.name?{aliases:[...new Set([...(saved.aliases??[]),row.parsed.name])]}:{}) } : {name,gender,level,...(row.newId?{id:row.newId}:{})};
-      });
-    const uniqueEntries=[...new Map(entries.map(entry=>[entry.id??rosterNameKey(entry.name),entry])).values()];
+    if (!importCount || importPreview.some(row => row.mapping === 'unresolved')) return;
+
+    const entries = new Map<string, ImportedPlayer>();
+    for (const row of importPreview) {
+      if (row.mapping === 'ignore') continue;
+
+      const saved = mappingOptions.find(player => existingMapping(player) === row.mapping);
+      const key = saved ? row.mapping : rosterNameKey(row.name);
+      const existing = entries.get(key);
+      const entry: ImportedPlayer = existing ?? (saved
+        ? {
+            name: saved.name, gender: saved.gender, level: saved.level ?? 3,
+            ...(saved.id ? { id: saved.id } : {}),
+            ...(saved.statsKey ? { statsKey: saved.statsKey } : {}),
+            ...(saved.aliases ? { aliases: saved.aliases } : {}),
+          }
+        : { name: row.name, gender: row.gender, level: row.level, ...(row.newId ? { id: row.newId } : {}) });
+
+      const alias = row.parsed.name;
+      const isPlaceholder = row.parsed.isGuest && (!row.useNamedGuest || !row.parsed.fallbackName);
+      if (saved && !isPlaceholder && rosterNameKey(alias) !== rosterNameKey(saved.name)) {
+        entry.aliases = [...new Set([...(entry.aliases ?? []), alias])];
+      }
+      if (!row.parsed.isGuest) delete entry.sessionGuest;
+      else if (!existing) entry.sessionGuest = true;
+      entries.set(key, entry);
+    }
+    const uniqueEntries = [...entries.values()];
     addImportedPlayers(uniqueEntries);
     setImportMessage(`Roster replaced with ${uniqueEntries.length} player${uniqueEntries.length === 1 ? '' : 's'}.`);
     setImportPreview([]);
@@ -218,7 +240,6 @@ export default function PlayerList({
     setImportPreview(rows => rows.map(row => row.id === id ? { ...row, ...update } : row));
   };
   const importCount=new Set(importPreview.filter(row=>row.mapping!=='ignore').map(row=>row.mapping.startsWith('existing:')?row.mapping:rosterNameKey(row.name))).size;
-  const mappingOptions=[...new Map([...playerHistory,...players].map(p=>[p.id??p.name,p])).values()];
   return (
     <details open={!scheduleActive || showPrivateFields} style={{ borderBottom: `1px solid ${C.border}`, paddingBottom: 16, marginBottom: 20 }}>
       <summary style={{ fontSize: 14, color: C.text, fontWeight: 700, cursor: 'pointer', marginBottom: 12 }}>Players ({players.length})</summary>
@@ -312,7 +333,7 @@ export default function PlayerList({
         {importPreview.length > 0 && (
           <div style={{ marginTop: 12 }}>
             <p style={{ margin: '0 0 8px', color: C.textDim, fontSize: 12 }}>
-              {importPreview.length} names found. Players not in this list will be removed from the roster; known player details are retained.
+              {importPreview.length} names found. Players not in this list will be removed from the roster; known player details are retained. Map alternate names to the same saved player to remember them.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0 20px', maxHeight: 320, overflowY: 'auto', padding: '0 8px 0 0' }}>
               {importPreview.map(row => (
@@ -320,12 +341,12 @@ export default function PlayerList({
                   <label style={{fontSize:11,flex:'1 1 180px',minWidth:0,overflowWrap:'anywhere'}}>Original: {row.parsed.name}
                     <select aria-label={`Map ${row.parsed.name}`} value={row.mapping} style={{ ...rosterSelectStyle, display: 'block', width: '100%', marginTop: 4 }} onChange={event=>{
                       const mapping=event.target.value;
-                      const saved=mappingOptions.find(p=>(p.id??p.name)===mapping.slice(9));
-                      updatePreviewRow(row.id,{mapping,...(mapping==='new'?{newId:newPlayerId()}:{}),...(saved?{name:saved.name,gender:saved.gender,level:saved.level??3,knownPlayer:true}:{name:row.parsed.name,knownPlayer:false})});
+                      const saved=mappingOptions.find(player => existingMapping(player) === mapping);
+                      updatePreviewRow(row.id,{mapping,...(mapping==='new'?{newId:newPlayerId()}:{}),...(saved?{name:saved.name,gender:saved.gender,level:saved.level??3,knownPlayer:true}:{name:row.useNamedGuest ? row.parsed.name : row.parsed.fallbackName ?? row.parsed.name,knownPlayer:false})});
                     }}>
                       {row.mapping==='unresolved' && <option value="unresolved" disabled>Choose a player or New</option>}
                       <option value="new">New player</option><option value="ignore">Ignore</option>
-                      {mappingOptions.map(p=><option key={p.id??p.name} value={`existing:${p.id??p.name}`}>Existing: {p.name} ({p.gender})</option>)}
+                      {mappingOptions.map(p=><option key={existingMapping(p)} value={existingMapping(p)}>Existing: {p.name} ({p.gender})</option>)}
                     </select>
                     {row.mapping==='unresolved' && <span role="alert" style={{display:'block',color:C.amber}}>Multiple saved players match. Choose Existing, New player, or Ignore.</span>}
                   </label>
@@ -486,13 +507,20 @@ export default function PlayerList({
               )}
               {editingNameIdx===i && nameError && <span role="alert" style={{fontSize:12,color:C.amber}}>{nameError}</span>}
               <AnnounceNameButton name={p.name} />
-              <select aria-label={`Gender for roster ${p.name}`} value={p.gender} onChange={e=>updatePlayer(i,'gender',e.target.value)} style={{ ...rosterSelectStyle, color: p.gender === 'F' ? C.pink : C.accent }}><option value="M">♂</option><option value="F">♀</option></select>
-              {showPrivateFields && <div role="group" aria-label={`Level for ${p.name}`} title="Private balancing level" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                <span style={{ fontSize: 10, color: C.textMuted }}>Level</span>
-                {([1, 2, 3, 4, 5] as const).map(level => (
-                  <button key={level} aria-pressed={(p.level ?? 3) === level} onClick={() => updatePlayer(i, 'level', level)} style={{ background: (p.level ?? 3) === level ? C.accentDim : 'transparent', color: (p.level ?? 3) === level ? '#fff' : C.textMuted, border: 'none', borderRadius: 5, minWidth: 44, minHeight: 44, padding: '6px', fontSize: 13, fontWeight: 700, fontFamily: FONT }}>{level}</button>
-                ))}
-              </div>}
+              <select
+                aria-label={`Gender for roster ${p.name}`}
+                value={p.gender}
+                onChange={event => updatePlayer(i, 'gender', event.target.value)}
+                style={{
+                  ...rosterSelectStyle, appearance: 'none', width: 36, height: 36, padding: 0,
+                  textAlign: 'center', textAlignLast: 'center', lineHeight: 'normal',
+                  color: p.gender === 'F' ? C.pink : C.accent,
+                }}
+              >
+                <option value="M">♂</option>
+                <option value="F">♀</option>
+              </select>
+              {showPrivateFields && <PlayerLevelControl name={p.name} level={p.level} onChange={level => updatePlayer(i, 'level', level)} />}
               {winLoss[p.statsKey ?? p.name] && (() => {
                 const record = winLoss[p.statsKey ?? p.name];
                 return !!record && record.wins + record.losses > 0;

@@ -19,7 +19,7 @@ export function buildSharePayload({
   historyEpoch = 0,
 }: {
   result: Pick<PlannerResult, 'schedule' | 'planId' | 'capacityProgressFloorSlot'> | null;
-  playersWithAvailability: { id?: string; name: string; gender: string; quarantined?: boolean; availFrom?: number; availTo?: number; group?: string; leavesAt?: number | null }[];
+  playersWithAvailability: { id?: string; name: string; gender: string; quarantined?: boolean; sessionGuest?: boolean; availFrom?: number; availTo?: number; group?: string; leavesAt?: number | null }[];
   gameMinutes: number;
   numCourts: number;
   scores: Record<string, { a: string; b: string; applied?: boolean }>;
@@ -32,6 +32,7 @@ export function buildSharePayload({
 }): SharePayload | null {
   if (!result) return null;
   const pwith = [...playersWithAvailability];
+  const guests = pwith.flatMap((player, index) => player.sessionGuest ? [index] : []);
   // Protected courts can still contain someone removed by roster replacement.
   // Keep their public snapshots addressable without adding them back to the roster.
   for (const slot of result.schedule) for (const player of [...slot.courts.flatMap(c => [...c.teamA, ...c.teamB]), ...(slot.sitting ?? [])]) {
@@ -50,6 +51,7 @@ export function buildSharePayload({
     ...(runtime ? { runtime } : {}),
     // Empty arrays clear an existing RTDB child during update(), rather than retaining stale quarantine.
     q: pwith.flatMap((p, index) => p.quarantined ? [index] : []),
+    guests,
     cfg: { g: gameMinutes, c: numCourts, ...settings, ...(result.capacityProgressFloorSlot !== undefined ? { capacityProgressFloorSlot: result.capacityProgressFloorSlot } : {}) },
     scores: Object.fromEntries(
       Object.entries(scores)
@@ -73,7 +75,7 @@ export function buildSharePayload({
  * Pure reconstruction only — does not touch Saved Plans, see upsertSavedPlanFromShare.
  */
 export function reconstructScheduleFromSharePayload(
-  data: { p: [string, string][]; q?: number[]; cfg?: SharePayload['cfg']; ids?: string[]; active?: number[]; availability?: SharePayload['availability']; runtime?: SharePayload['runtime']; slots: Array<{ s: number; c?: number[][][]; sit?: number[] }>; scores?: SharePayload['scores']; confirmed?: boolean; planId?: string; history?: PlayedGame[]; historyEpoch?: number },
+  data: { p: [string, string][]; q?: number[]; guests?: number[]; cfg?: SharePayload['cfg']; ids?: string[]; active?: number[]; availability?: SharePayload['availability']; runtime?: SharePayload['runtime']; slots: Array<{ s: number; c?: number[][][]; sit?: number[] }>; scores?: SharePayload['scores']; confirmed?: boolean; planId?: string; history?: PlayedGame[]; historyEpoch?: number },
   { currentGameMinutes, currentNumCourts }: { currentGameMinutes: number; currentNumCourts: number }
 ) {
   const { p: sharedPlayers, cfg, slots, scores: sharedScores, confirmed } = data;
@@ -88,6 +90,8 @@ export function reconstructScheduleFromSharePayload(
   if (!Number.isInteger(data.historyEpoch ?? 0) || (data.historyEpoch ?? 0) < 0) throw invalid();
   if (!Array.isArray(data.q ?? []) || !(data.q ?? []).every(index => Number.isInteger(index) && index >= 0 && index < n)) throw invalid();
   const quarantined = new Set(data.q ?? []);
+  if (!Array.isArray(data.guests ?? []) || !(data.guests ?? []).every(index => Number.isInteger(index) && index >= 0 && index < n)) throw invalid();
+  const guests = new Set(data.guests ?? []);
   const active = new Set(data.active ?? sharedPlayers.map((_, i) => i));
   if (data.active && (!Array.isArray(data.active) || !data.active.every(i => Number.isInteger(i) && i >= 0 && i < n))) throw invalid();
   if (data.ids && (!Array.isArray(data.ids) || data.ids.length !== n || new Set(data.ids).size !== n || data.ids.some(id => typeof id !== 'string' || !id))) throw invalid();
@@ -163,7 +167,7 @@ export function reconstructScheduleFromSharePayload(
     });
   };
   const restoredGameMinutes = cfg?.g || currentGameMinutes;
-  const decodedPlayers: Player[] = sharedPlayers.flatMap(([name, gender], index) => active.has(index) ? [{ name, gender: gender === 'F' ? 'F' as const : 'M' as const, ...(data.ids?.[index] ? { id: data.ids[index] } : {}), skill: 2, availFrom: data.availability?.[index]?.from ?? 0, availTo: data.availability?.[index]?.to ?? slots.length - 1, group: data.availability?.[index]?.group ?? 'full', leavesAt: data.availability?.[index]?.leavesAt ?? null, ...(quarantined.has(index) ? { quarantined: true } : {}) }] : []);
+  const decodedPlayers: Player[] = sharedPlayers.flatMap(([name, gender], index) => active.has(index) ? [{ name, gender: gender === 'F' ? 'F' as const : 'M' as const, ...(data.ids?.[index] ? { id: data.ids[index] } : {}), skill: 2, availFrom: data.availability?.[index]?.from ?? 0, availTo: data.availability?.[index]?.to ?? slots.length - 1, group: data.availability?.[index]?.group ?? 'full', leavesAt: data.availability?.[index]?.leavesAt ?? null, ...(quarantined.has(index) ? { quarantined: true } : {}), ...(guests.has(index) ? { sessionGuest: true } : {}) }] : []);
   const decodedResult: PlannerResult = { schedule: newSchedule, gamesPlayed: gp.filter((_, i) => active.has(i)), ...(data.planId ? { planId: data.planId } : {}), ...(floor !== undefined ? { capacityProgressFloorSlot: floor } : {}) };
   const completedGames = refs(data.runtime?.completed);
   const playedGames = data.history ? publicPlayedGames(data.history) : migratePlayedGames(decodedResult, decodedPlayers, completedGames, restoredScores);

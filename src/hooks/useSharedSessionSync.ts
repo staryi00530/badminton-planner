@@ -24,7 +24,7 @@ export function sharedContentKey(payload: SharePayload | null): string {
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, ordered(item)]));
     return value;
   };
-  return JSON.stringify(ordered({ ...content, q: content.q ?? [], scores: content.scores ?? {}, runtime: { live: content.runtime?.live ?? [], completed: content.runtime?.completed ?? [], suspended: content.runtime?.suspended ?? [] } }));
+  return JSON.stringify(ordered({ ...content, q: content.q ?? [], guests: content.guests ?? [], scores: content.scores ?? {}, runtime: { live: content.runtime?.live ?? [], completed: content.runtime?.completed ?? [], suspended: content.runtime?.suspended ?? [] } }));
 }
 
 export function useSharedSessionSync({ shareId, payload, isAdmin, planEditing = false, applyRemote, transport = firebaseTransport, recoveryStorage = window.sessionStorage }: {

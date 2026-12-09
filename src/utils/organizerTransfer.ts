@@ -25,11 +25,13 @@ const int = (v: unknown, min = 0, max = 10000): v is number => Number.isInteger(
 function player(p: Player, availability: boolean): Player {
     if (!p || !text(p.name) || !['M', 'F'].includes(p.gender) || (p.id !== undefined && !text(p.id)) || (p.statsKey !== undefined && !text(p.statsKey))
         || (p.level !== undefined && !int(p.level, 1, 5)) || (p.quarantined !== undefined && typeof p.quarantined !== 'boolean')
+        || (p.sessionGuest !== undefined && typeof p.sessionGuest !== 'boolean')
         || (p.aliases !== undefined && (!Array.isArray(p.aliases) || p.aliases.length > 100 || !p.aliases.every(text)))
         || (availability && (!int(p.availFrom) || !int(p.availTo, -1) || (p.group !== undefined && !text(p.group)) || (p.leavesAt != null && !int(p.leavesAt, -1)))))
         throw invalid();
     return { name: p.name, gender: p.gender, ...(p.id !== undefined ? { id: p.id } : {}), ...(p.statsKey !== undefined ? { statsKey: p.statsKey } : {}),
         ...(p.aliases ? { aliases: [...p.aliases] } : {}), ...(p.level !== undefined ? { level: p.level } : {}), ...(p.quarantined !== undefined ? { quarantined: p.quarantined } : {}),
+        ...(p.sessionGuest ? { sessionGuest: true } : {}),
         ...(availability ? { availFrom: p.availFrom, availTo: p.availTo, ...(p.group !== undefined ? { group: p.group } : {}), ...(p.leavesAt !== undefined ? { leavesAt: p.leavesAt } : {}) } : {}) } as Player;
 }
 function forecastSnapshot(value: OrganizerSetup['forecast'], session: SharePayload): OrganizerSetup['forecast'] {

@@ -1,3 +1,4 @@
+import LevelsTab from './components/LevelsTab';
 import { plannerStorageKey } from './utils/plannerStorage';
 import OrganizerHandoff, { type TransferTarget } from './components/OrganizerHandoff';
 import { buildOrganizerSetup, organizerSetupPatch, type OrganizerSetup } from './utils/organizerTransfer';
@@ -192,6 +193,7 @@ function BadmintonPlanner() {
     removeFromHistory,
     removePlayer,
     updatePlayer,
+    updateSavedPlayerLevel,
   } = usePlayerRoster({ players, playerHistory, nameInput, genderInput, levelInput, totalSlots, scheduleActive: Boolean(result), patchState,
     onPlayerMetadataChange: (before, after) => playerMetadataPatch(state, before, after),
   });
@@ -200,7 +202,7 @@ function BadmintonPlanner() {
   useEffect(() => {
     if (players.length === 0) return;
     const known = new Set(playerHistory.map(p => p.name.toLowerCase()));
-    const newOnes = players.filter(p => !known.has(p.name.toLowerCase()));
+    const newOnes = players.filter(p => !p.sessionGuest && !known.has(p.name.toLowerCase()));
     if (newOnes.length === 0) return;
     patchState({
       playerHistory: [...playerHistory, ...newOnes.map(p => ({ id: p.id, name: p.name, gender: p.gender, level: p.level, aliases: p.aliases, statsKey: p.statsKey }))],
@@ -1021,6 +1023,7 @@ function BadmintonPlanner() {
       const incoming = organizerSetupPatch(setup);
       const bank = new Map<string, PlannerState['playerHistory'][number]>();
       for (const p of [...(incoming.players ?? []), ...(incoming.playerHistory ?? []), ...playerHistory]) {
+        if ('sessionGuest' in p && p.sessionGuest) continue;
         const key = p.id ?? `legacy:${p.name.trim().toLowerCase()}`;
         if (!bank.has(key)) bank.set(key, { id: p.id, name: p.name, gender: p.gender, level: p.level, aliases: p.aliases, statsKey: p.statsKey, ...(p.quarantined ? { quarantined: true } : {}) });
       }
@@ -1055,7 +1058,7 @@ function BadmintonPlanner() {
     : isSharedSession ? 'Changes stay in this browser until you publish them.'
     : initialShareId ? 'This page was opened with a shared link. Check its loading status below.'
     : 'Schedule edits stay in this browser.';
-  const selectedTab = activeTab === 'live' && !result ? 'setup' : activeTab;
+  const selectedTab = (activeTab === 'live' && !result) || (activeTab === 'levels' && !isAdmin) ? 'setup' : activeTab;
   const rerollHistory = pendingOverwrite === 'generate' ? migratePlayedGames(result, players, completedGames, scores, playedGames) : [];
   const rerollNominal = getCourtsPerSlot(rerollHistory.length ? courtOverrides : {});
   const waitingHistory = isAdmin && result ? migratePlayedGames(result, players, completedGames, scores, playedGames) : [];
@@ -1148,7 +1151,7 @@ function BadmintonPlanner() {
           <strong style={{ display: 'block', color: sharedMode ? C.accent : C.text, fontSize: 15 }}>{sessionModeTitle}</strong>
           <p style={{ margin: '5px 0 0', color: C.textDim, fontSize: 13 }}>{sessionModeDetail}</p>
           <p style={{ margin: '5px 0 0', color: C.textDim, fontSize: 12 }}>
-            {isSharedSession ? 'Private levels: Setup → Players with admin unlocked. Level changes stay on this device and are excluded from public links.' : 'Private levels: Setup → Players (admin unlocked).'}
+            {isSharedSession ? 'Private levels: Setup → Players or Levels with admin unlocked. Level changes stay on this device and are excluded from public links.' : 'Private levels: Setup → Players or Levels (admin unlocked).'}
           </p>
         </section>
 
@@ -1204,7 +1207,7 @@ function BadmintonPlanner() {
         </div>}
 
         <nav aria-label="Session views" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 20 }}>
-          {([['live', 'Live session'], ['setup', 'Setup'], ['past', `Past games${playedGames.length ? ` (${playedGames.length})` : ''}`], ['pairings', 'Pairings'], ['archive', `Saved plans${savedPlans.length ? ` (${savedPlans.length})` : ''}`], ['about', 'How it works']] as const).map(([val, label]) => (
+          {([['live', 'Live session'], ['setup', 'Setup'], ['past', `Past games${playedGames.length ? ` (${playedGames.length})` : ''}`], ['pairings', 'Pairings'], ['levels', 'Levels'], ['archive', `Saved plans${savedPlans.length ? ` (${savedPlans.length})` : ''}`], ['about', 'How it works']] as const).filter(([val]) => val !== 'levels' || isAdmin).map(([val, label]) => (
             <button key={val} onClick={() => patchState({ activeTab: val })}
               disabled={val === 'live' && !result}
               aria-current={selectedTab === val ? 'page' : undefined}
@@ -1237,6 +1240,8 @@ function BadmintonPlanner() {
         {activeTab === 'past' && <PastGamesTab isAdmin={isAdmin} playedGames={playedGames} result={result} completedGames={completedGames} liveGames={liveGames} scores={scores} players={players} winLoss={winLoss} />}
 
         {activeTab === 'pairings' && <PairingsTab players={players} result={result} completedGames={completedGames} scores={scores} />}
+
+        {selectedTab === 'levels' && <LevelsTab players={players} playerHistory={playerHistory} onChange={updateSavedPlayerLevel} />}
 
         {activeTab === 'about' && <AboutTab />}
 

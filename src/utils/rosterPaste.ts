@@ -9,7 +9,7 @@ export interface ParsedRosterEntry {
   fallbackGenderHint?: Gender | null;
 }
 
-export type ImportedPlayer = Pick<Player, 'id' | 'aliases' | 'statsKey' | 'name' | 'gender'> & { level?: Player['level'] };
+export type ImportedPlayer = Pick<Player, 'id' | 'aliases' | 'statsKey' | 'name' | 'gender' | 'sessionGuest'> & { level?: Player['level'] };
 
 export function buildImportedPlayers(
   currentPlayers: Player[],
@@ -34,6 +34,7 @@ export function buildImportedPlayers(
       gender: saved?.gender ?? entry.gender,
       level: saved?.level ?? entry.level ?? 3,
       ...(saved?.quarantined ? { quarantined: true } : {}),
+      ...(entry.sessionGuest ? { sessionGuest: true } : {}),
       skill: 2,
       availFrom: 0,
       availTo: totalSlots - 1,
@@ -70,16 +71,18 @@ export function parseRosterPaste(text: string): ParsedRosterEntry[] {
     else if (/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b.*\b\d{1,2}\/\d{1,2}\b/i.test(line)) continue;
     if (!line || isRosterInstruction(line)) continue;
 
-    const guestMatch = /^(.*?)\s*\+\s*(\d+)\s*\(([^()]*)\)\s*$/.exec(line);
-    if (guestMatch && guestMatch[3]!.trim()) {
-      const host = stripGenderMarker(guestMatch[1]!);
-      const guest = stripGenderMarker(guestMatch[3]!);
+    const guestMatch = /^(?<host>.*?)\s*\+\s*(?<count>\d+)\s*\((?<guest>[^()]*)\)\s*$/.exec(line)
+      ?? /^(?<guest>.+?)\s*\((?<host>[^()]+?)\s*\+\s*(?<count>\d+)\s*\)\s*$/.exec(line);
+    const guestParts = guestMatch?.groups;
+    if (guestParts?.guest?.trim()) {
+      const host = stripGenderMarker(guestParts.host ?? '');
+      const guest = stripGenderMarker(guestParts.guest);
       if (!guest.name) continue;
       parsed.push({
         name: guest.name,
         genderHint: guest.gender,
         isGuest: true,
-        fallbackName: `${host.name} +${guestMatch[2]}`,
+        fallbackName: `${host.name} +${guestParts.count}`,
         ...(host.gender ? { fallbackGenderHint: host.gender } : {}),
         baseName: guest.name,
       });
@@ -88,7 +91,8 @@ export function parseRosterPaste(text: string): ParsedRosterEntry[] {
 
     const person = stripGenderMarker(line);
     if (!person.name) continue;
-    parsed.push({ name: person.name, genderHint: person.gender, isGuest: false, baseName: person.name });
+    const isGuest = /\+\s*\d+$/.test(person.name);
+    parsed.push({ name: person.name, genderHint: person.gender, isGuest, baseName: person.name });
   }
 
   const gendersByName = new Map<string, Set<Gender>>();

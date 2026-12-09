@@ -24,6 +24,18 @@ describe('buildSharePayload', () => {
     expect(decoded.players[0]).not.toHaveProperty('level');
   });
 
+  it('round-trips session guests and clears the marker when the roster changes', () => {
+    const players = [{ name: 'Guest', gender: 'F', sessionGuest: true }];
+    const build = (playersWithAvailability: Parameters<typeof buildSharePayload>[0]['playersWithAvailability']) =>
+      buildSharePayload({ result: { schedule: [] }, playersWithAvailability, gameMinutes: 15, numCourts: 1, scores: {}, isConfirmed: false })!;
+    const decode = (payload: SharePayload) =>
+      reconstructScheduleFromSharePayload(payload, { currentGameMinutes: 15, currentNumCourts: 1 });
+    const prior = build(players);
+    expect(decode(prior).players[0]).toMatchObject({ name: 'Guest', sessionGuest: true });
+    expect(decode({ ...prior, ...build([{ name: 'Regular', gender: 'F' }]) }).players[0])
+      .not.toHaveProperty('sessionGuest');
+  });
+
   it('explicitly clears published quarantine when the last player is returned', () => {
     const prior = { q: [0] };
     const update = buildSharePayload({ result: { schedule: [] }, playersWithAvailability: [{ name: 'A', gender: 'M', quarantined: false }], gameMinutes: 15, numCourts: 1, scores: {}, isConfirmed: false })!;

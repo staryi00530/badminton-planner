@@ -32,3 +32,31 @@ export function patchPlayerMetadata<T extends IdentityPlayer>(player:T,patch:Par
  const name=patch.name?.trim()||player.name;
  return {...player,...patch,name,statsKey:player.statsKey??player.name,aliases:[...new Set([...(player.aliases??[]),...(name!==player.name?[player.name]:[])])]};
 }
+
+export type SavedRosterPlayer = IdentityPlayer & Pick<Player, 'level'>;
+
+export function uniqueRosterPlayers(records: SavedRosterPlayer[]) {
+  const byId = new Map<string, SavedRosterPlayer>();
+  const byNameAndGender = new Map<string, SavedRosterPlayer>();
+  const options: SavedRosterPlayer[] = [];
+
+  for (const record of records) {
+    const nameKey = `${identityNameKey(record.name)}:${record.gender}`;
+    const existing = (record.id ? byId.get(record.id) : undefined) ?? byNameAndGender.get(nameKey);
+    const option = existing ?? { ...record };
+    if (existing) {
+      option.id ??= record.id;
+      option.statsKey ??= record.statsKey;
+      option.level ??= record.level;
+      const previousNames = identityNameKey(option.name) === identityNameKey(record.name) ? [] : [record.name];
+      option.aliases = [...new Set([...(option.aliases ?? []), ...(record.aliases ?? []), ...previousNames])];
+    } else {
+      options.push(option);
+    }
+
+    if (record.id) byId.set(record.id, option);
+    byNameAndGender.set(nameKey, option);
+  }
+
+  return options;
+}

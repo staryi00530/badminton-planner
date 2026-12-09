@@ -22,12 +22,19 @@ describe('parseRosterPaste', () => {
     ]);
   });
 
+  it('extracts the guest name before a parenthesized host and plus count', () => {
+    expect(parseRosterPaste('1. A (B + 1)\n2. Casey 🙆‍♀️ (Devon +2)\n3. A')).toEqual([
+      { name: 'A', genderHint: null, isGuest: true, fallbackName: 'B +1' },
+      { name: 'Casey', genderHint: 'F', isGuest: true, fallbackName: 'Devon +2' },
+    ]);
+  });
+
   it('uses the plus-count label when no guest name is provided and ignores duplicate names', () => {
     const entries = parseRosterPaste('1) alex\n2) Alex\n3) Jamie +2');
 
     expect(entries).toEqual([
       { name: 'Alex', genderHint: null, isGuest: false },
-      { name: 'Jamie +2', genderHint: null, isGuest: false },
+      { name: 'Jamie +2', genderHint: null, isGuest: true },
     ]);
   });
 

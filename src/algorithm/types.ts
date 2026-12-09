@@ -4,6 +4,7 @@ export interface Player {
   id?: string;
   aliases?: string[];
   statsKey?: string;
+  sessionGuest?: boolean;
   name: string;
   gender: Gender;
   /** Private 1-5 starting level; omitted from share payloads and public schedule text. */

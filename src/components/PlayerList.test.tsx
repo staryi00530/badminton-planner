@@ -67,7 +67,7 @@ describe('PlayerList — gender-grouped alphabetical display', () => {
     expect(handlers.addImportedPlayers).toHaveBeenCalledWith([
       { name: 'New man', gender: 'M', level: 3 },
       { name: 'Alice', gender: 'F', level: 3 },
-      { name: 'Yiwei +1', gender: 'F', level: 3 },
+      { name: 'Yiwei +1', gender: 'F', level: 3, sessionGuest: true },
     ]);
     expect(screen.getByRole('status')).toHaveTextContent('Roster replaced with 3 players.');
   });
@@ -272,4 +272,41 @@ it('speaks the clicked roster name through browser speech synthesis', async () =
   } finally {
     vi.unstubAllGlobals();
   }
+});
+it('collapses duplicate saved names during paste while retaining their aliases', async () => {
+  const user = userEvent.setup();
+  const handlers = renderPlayerList({
+    players: [{ name: 'Alice Kim', gender: 'F', id: 'active-alice', availFrom: 0, availTo: 12 }],
+    playerHistory: [
+      { name: 'alice  kim', gender: 'F', id: 'saved-alice', aliases: ['Ally'] },
+      { name: 'Alice Kim', gender: 'F', id: 'older-alice' },
+    ],
+  });
+  await user.click(screen.getByText('Paste roster'));
+  await user.type(screen.getByLabelText('Paste attendee list'), 'Alice Kim{Enter}Ally');
+  await user.click(screen.getByRole('button', { name: 'Preview names' }));
+
+  const mapping = screen.getByRole('combobox', { name: 'Map Alice Kim' });
+  expect(within(mapping).getAllByRole('option', { name: /^Existing:/ })).toHaveLength(1);
+  expect(mapping).toHaveValue('existing:active-alice');
+  expect(screen.getByRole('combobox', { name: 'Map Ally' })).toHaveValue('existing:active-alice');
+  await user.click(screen.getByRole('button', { name: 'Replace roster with 1 player' }));
+  expect(handlers.addImportedPlayers).toHaveBeenCalledWith([
+    expect.objectContaining({ id: 'active-alice', name: 'Alice Kim', aliases: ['Ally'] }),
+  ]);
+});
+
+it('remembers all names mapped to a single saved player in one paste', async () => {
+  const user = userEvent.setup();
+  const handlers = renderPlayerList({ playerHistory: [{ id: 'chelsea', name: 'Chelsea', gender: 'F' }] });
+  await user.click(screen.getByText('Paste roster'));
+  await user.type(screen.getByLabelText('Paste attendee list'), 'Chel{Enter}Chels{Enter}Chelsea');
+  await user.click(screen.getByRole('button', { name: 'Preview names' }));
+  for (const name of ['Chel', 'Chels']) {
+    await user.selectOptions(screen.getByRole('combobox', { name: `Map ${name}` }), 'existing:chelsea');
+  }
+  await user.click(screen.getByRole('button', { name: 'Replace roster with 1 player' }));
+  expect(handlers.addImportedPlayers).toHaveBeenCalledWith([
+    expect.objectContaining({ id: 'chelsea', name: 'Chelsea', aliases: ['Chel', 'Chels'] }),
+  ]);
 });

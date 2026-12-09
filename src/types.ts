@@ -103,6 +103,7 @@ export interface SharePayload {
   p: SharedPlayer[];
   /** Public session availability only; private balancing levels are never shared. */
   q?: number[];
+  guests?: number[];
   cfg?: { g?: number; c?: number; capacityProgressFloorSlot?: number; totalMinutes?: number; sessionStart?: string; staggerMode?: StaggerMode; extraCourt?: ExtraCourt; courtOverrides?: Record<number, number> };
   availability?: Array<{ from: number; to: number; group?: string; leavesAt?: number | null }>;
   runtime?: { live?: GameRef[]; completed?: GameRef[]; suspended?: string[]; waitingClock?: WaitingClockState };
@@ -163,7 +164,7 @@ export interface PlannerState extends QueueRuntimeState {
   savedPlans: SavedPlan[];
   showSavePlan: boolean;
   saveTag: string;
-  activeTab: 'live' | 'setup' | 'past' | 'pairings' | 'archive' | 'about';
+  activeTab: 'live' | 'setup' | 'past' | 'pairings' | 'levels' | 'archive' | 'about';
   editingSlot: number | null;
   editLayout: EditLayout | null;
   pendingShare: SharePayload | null;
