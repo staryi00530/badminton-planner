@@ -1,3 +1,4 @@
+import AnnounceNameButton from './AnnounceNameButton';
 import { C, COURT_BG, COURT_COLORS, FONT } from '../constants';
 import CourtElapsedTime from './CourtElapsedTime';
 import GameQualityBreakdown, { type GameQualityAssessment } from './GameQualityBreakdown';
@@ -216,7 +217,7 @@ export default function SlotCard({
                 const blocked = !isLive && blockedPlayerNames?.has(p.name);
                 return (
                   <span key={pi} style={{ color: blocked ? C.amber : (p.gender === 'F' ? C.pink : C.accent), fontSize: 15, fontWeight: 600 }}>
-                    {p.name}{blocked ? ' ⏳' : ''}{pi === 0 ? ' · ' : ''}
+                    {p.name}{blocked ? ' ⏳' : ''}<AnnounceNameButton name={p.name} />{pi === 0 ? ' · ' : ''}
                   </span>
                 );
               })}
@@ -227,7 +228,7 @@ export default function SlotCard({
                 const blocked = !isLive && blockedPlayerNames?.has(p.name);
                 return (
                   <span key={pi} style={{ color: blocked ? C.amber : (p.gender === 'F' ? C.pink : C.accent), fontSize: 15, fontWeight: 600 }}>
-                    {p.name}{blocked ? ' ⏳' : ''}{pi === 0 ? ' · ' : ''}
+                    {p.name}{blocked ? ' ⏳' : ''}<AnnounceNameButton name={p.name} />{pi === 0 ? ' · ' : ''}
                   </span>
                 );
               })}

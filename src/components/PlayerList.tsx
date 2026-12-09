@@ -1,3 +1,4 @@
+import AnnounceNameButton from './AnnounceNameButton';
 import { newPlayerId, resolvePlayerIdentity } from '../utils/playerIdentity';
 import { Fragment, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -484,6 +485,7 @@ export default function PlayerList({
                   style={{ color: p.gender === 'F' ? C.pink : C.accent, fontWeight: 700, fontSize: 14, minWidth: 70, cursor: 'text' }}>{p.name}</span>
               )}
               {editingNameIdx===i && nameError && <span role="alert" style={{fontSize:12,color:C.amber}}>{nameError}</span>}
+              <AnnounceNameButton name={p.name} />
               <select aria-label={`Gender for roster ${p.name}`} value={p.gender} onChange={e=>updatePlayer(i,'gender',e.target.value)} style={{ ...rosterSelectStyle, color: p.gender === 'F' ? C.pink : C.accent }}><option value="M">♂</option><option value="F">♀</option></select>
               {showPrivateFields && <div role="group" aria-label={`Level for ${p.name}`} title="Private balancing level" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                 <span style={{ fontSize: 10, color: C.textMuted }}>Level</span>

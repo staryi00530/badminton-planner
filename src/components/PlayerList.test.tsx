@@ -235,3 +235,41 @@ it('sends only the final rename through the roster metadata callback',async()=>{
  await user.keyboard('{Enter}');expect(onPlayerMetadataChange).toHaveBeenCalledTimes(1);
  expect(onPlayerMetadataChange.mock.calls[0]).toEqual([PLAYERS[2],expect.objectContaining({name:'Alicia',aliases:['Alice'],statsKey:'Alice'})]);
 });
+
+it('replaces the pasted roster without randomUUID', async () => {
+  const user = userEvent.setup();
+  const descriptor = Object.getOwnPropertyDescriptor(crypto, 'randomUUID');
+  Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: undefined });
+  const patchState = vi.fn();
+  const { result } = renderHook(() => usePlayerRoster({
+    players: PLAYERS, playerHistory: [], nameInput: '', genderInput: 'M', totalSlots: 12, patchState,
+  }));
+  try {
+    renderPlayerList({ addImportedPlayers: result.current.addImportedPlayers });
+    await user.click(screen.getByText('Paste roster'));
+    await user.type(screen.getByLabelText('Paste attendee list'), 'Carol{Enter}Dave');
+    await user.click(screen.getByRole('button', { name: 'Preview names' }));
+    await user.click(screen.getByRole('button', { name: 'Replace roster with 2 players' }));
+    const players: Player[] = patchState.mock.calls[0]?.[0].players;
+    expect(players?.map(player => player.name)).toEqual(['Carol', 'Dave']);
+    expect(new Set(players.map(player => player.id)).size).toBe(2);
+  } finally {
+    if (descriptor) Object.defineProperty(crypto, 'randomUUID', descriptor);
+    else Reflect.deleteProperty(crypto, 'randomUUID');
+  }
+});
+
+it('speaks the clicked roster name through browser speech synthesis', async () => {
+  const speak = vi.fn();
+  vi.stubGlobal('speechSynthesis', { speak, cancel: vi.fn() });
+  vi.stubGlobal('SpeechSynthesisUtterance', class {
+    constructor(public text: string) {}
+  });
+  try {
+    renderPlayerList();
+    await userEvent.click(screen.getByRole('button', { name: 'Announce Alice' }));
+    expect(speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'Alice' }));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

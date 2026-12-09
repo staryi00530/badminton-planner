@@ -1,7 +1,14 @@
 import type { Player } from '../algorithm/types';
 export type IdentityPlayer = Pick<Player,'id'|'name'|'gender'|'aliases'|'statsKey'>;
 export const identityNameKey=(name:string)=>name.toLocaleLowerCase().replace(/\s+/g,' ').trim();
-export const newPlayerId=()=>`player-${crypto.randomUUID()}`;
+export function newPlayerId(): string {
+  if (typeof crypto.randomUUID === 'function') return `player-${crypto.randomUUID()}`;
+
+  // Plain HTTP can use getRandomValues even when randomUUID is unavailable.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return `player-${hex}`;
+}
 export function resolvePlayerIdentity<T extends IdentityPlayer>(name:string, candidates:T[], id?:string):T|undefined {
  if(id) return candidates.find(p=>p.id===id);
  const matches=candidates.filter(p=>[p.name,...p.aliases??[]].some(n=>identityNameKey(n)===identityNameKey(name)));
