@@ -29,6 +29,8 @@ export interface ScheduleGridProps {
   completedGames?: GameRef[];
   onToggleLive?: (slot: number, court: number, displayCourt?: number) => void;
   onAdjustCourts?: (slot: number, delta: number) => void;
+  onReshuffleFromSlot?: (slot: number) => void;
+  reshuffleGameKeys?: ReadonlySet<string>;
   blockedPlayerNames?: Set<string>;
   fromSlot: number;
   liveCapacity?: number;
@@ -76,6 +78,7 @@ export function ScheduleGame({ props, game, sessionActions = false, waitingReaso
     displayCourt={displayCourt}
     sessionActions={sessionActions}
     waitingReason={waitingReason}
+    onReshuffleFromSlot={props.reshuffleGameKeys?.has(`${slot.slot}:${court}`) ? props.onReshuffleFromSlot : undefined}
     qualityScore={props.gameQualityScores?.get(`${slot.slot}:${court}`)}
     qualityAssessment={props.gameQualityAssessments?.get(`${slot.slot}:${court}`)}
   />;

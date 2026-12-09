@@ -820,6 +820,23 @@ describe('BadmintonPlanner live game flow', () => {
     } finally {clock.mockRestore();}
   });
 
+  it('reshuffles from the selected slot and keeps earlier slots and the live court', async () => {
+    const user = userEvent.setup();
+    render(<BadmintonPlanner />);
+    const live = sectionFor('Current game');
+    await user.click(within(live).getAllByRole('button', { name: 'Start game' })[0]!);
+    const before = JSON.parse(localStorage.getItem('bp-result')!);
+    const active = JSON.parse(localStorage.getItem('bp-live-games')!);
+    await user.click(screen.getByText(/^Future games/));
+    const reshuffle = screen.getByRole('button', { name: 'Reshuffle onwards from slot 3' });
+    await user.click(reshuffle);
+    expect(screen.getByRole('status', { name: 'Session change' })).toHaveTextContent(/from slot 3/);
+    const after = JSON.parse(localStorage.getItem('bp-result')!);
+    expect(after.schedule.slice(0, 2)).toEqual(before.schedule.slice(0, 2));
+    expect(JSON.parse(localStorage.getItem('bp-live-games')!)).toEqual(active);
+    expect(screen.queryByRole('button', { name: 'Reshuffle onwards from slot 1' })).not.toBeInTheDocument();
+  });
+
   it('lets only an admin manage court restrictions and blocks an already queued matchup', async () => {
     const user = userEvent.setup();
     window.ADMIN_PIN = '1234';

@@ -27,6 +27,7 @@ interface SlotCardProps {
   completedGames?: GameRef[];
   onToggleLive?: (slot: number, court: number, displayCourt?: number) => void;
   onAdjustCourts?: (slot: number, delta: number) => void;
+  onReshuffleFromSlot?: (slot: number) => void;
   blockedPlayerNames?: Set<string>;
   canShowReady: boolean;
   canStartGame?: boolean;
@@ -57,6 +58,7 @@ export default function SlotCard({
   completedGames = [],
   onToggleLive,
   onAdjustCourts,
+  onReshuffleFromSlot,
   blockedPlayerNames,
   canShowReady,
   canStartGame = true,
@@ -118,6 +120,15 @@ export default function SlotCard({
           )}
         </div>
       </div>
+
+      {onReshuffleFromSlot && !editing && (
+        <button type="button" aria-label={`Reshuffle onwards from slot ${slot.slot}`}
+          onClick={() => onReshuffleFromSlot(slot.slot)}
+          style={{ background: C.bg, color: C.accent, border: `1px solid ${C.border}`, borderRadius: 6,
+            minHeight: 36, marginBottom: 10, padding: '5px 8px', fontSize: 12, fontFamily: FONT }}>
+          Reshuffle onwards
+        </button>
+      )}
 
       {isAdmin && qualityScore != null && Number.isFinite(qualityScore) && <p aria-label="Matchup quality score" title="Matchup points: format, level balance, repeated partners/opponents and preferred pairings. Higher is better; waiting priority is assessed separately." style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 700, color: C.accent }}>Quality: {qualityScore} points</p>}
       {isAdmin && qualityAssessment && <GameQualityBreakdown quality={qualityAssessment} />}

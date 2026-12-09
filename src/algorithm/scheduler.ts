@@ -64,6 +64,7 @@ export interface ScheduleOptions {
   courtRestrictions?: Array<[number, number]>;
   preferredPairs?: Array<[number, number]>; // soft teammate preferences, expressed as player indices
   qualityWeights?: Partial<QualityWeights>;
+  minimumMatchQuality?: number;
 }
 
 /** Repair an invalid grouping, preferring existing selections and always returning valid courts. */
@@ -95,6 +96,49 @@ function repairCourtGroups(
   };
   search(candidates, [], [], 0);
   return best;
+}
+
+/** Try comparable lineups while keeping the original number of courts. */
+function retryLowQualityCourts(
+  groups: number[][],
+  reserves: number[],
+  minimum: number,
+  score: (group: number[]) => number,
+  canExchange: (first: number, second: number, fromRest: boolean) => boolean,
+  canReplace: (before: number[], after: number[]) => boolean,
+) {
+  const scores = groups.map(score);
+  let attempts = 32;
+  const weakCourts = scores.map((_, index) => index).sort((a, b) => scores[a]! - scores[b]!);
+  for (const court of weakCourts) {
+    if (scores[court]! >= minimum || attempts === 0) continue;
+    for (const [other, group] of [...groups, reserves].entries()) {
+      if (other === court || scores[court]! >= minimum || attempts === 0) continue;
+      const fromRest = other === groups.length;
+      for (let i = 0; i < 4 && attempts > 0 && scores[court]! < minimum; i++) {
+        for (let j = 0; j < group.length && attempts > 0 && scores[court]! < minimum; j++) {
+          const current = groups[court]!;
+          const first = current[i]!, second = group[j]!;
+          if (!canExchange(first, second, fromRest)) continue;
+          const left = [...current], right = [...group];
+          left[i] = second;
+          right[j] = first;
+          if (!canReplace(current, left) || (!fromRest && !canReplace(group, right))) continue;
+          attempts--;
+          const leftScore = score(left);
+          const rightScore = fromRest ? 0 : score(right);
+          const otherScore = fromRest ? 0 : scores[other]!;
+          const oldWorst = fromRest ? scores[court]! : Math.min(scores[court]!, otherScore);
+          const newWorst = fromRest ? leftScore : Math.min(leftScore, rightScore);
+          if (newWorst < oldWorst || (newWorst === oldWorst && leftScore + rightScore <= scores[court]! + otherScore)) continue;
+          current[i] = second;
+          group[j] = first;
+          scores[court] = leftScore;
+          if (!fromRest) scores[other] = rightScore;
+        }
+      }
+    }
+  }
 }
 
 export function* generateScheduleGen(
@@ -693,6 +737,45 @@ export function* generateScheduleGen(
         selected = courtGroups.flat();
       }
     }
+    type Team = [number, number];
+    type Pairing = [Team, Team];
+    const genderType = (team: Team) => {
+      const a = players[team[0]]!.gender;
+      const b = players[team[1]]!.gender;
+      return a === b ? `${a}${b}` : 'MF';
+    };
+    const viablePairings = ([a, b, c, d]: number[]): Pairing[] => {
+      const all: Pairing[] = [[[a!, b!], [c!, d!]], [[a!, c!], [b!, d!]], [[a!, d!], [b!, c!]]];
+      const mixed = all.filter(([first, second]) => genderType(first) === 'MF' && genderType(second) === 'MF');
+      return mixed.length ? mixed : all;
+    };
+    const qualityContext = {
+      players, slot: slot + 1,
+      preferredPairs: (options.preferredPairs ?? []).map(([a, b]): [string, string] => [players[a]!.name, players[b]!.name]),
+    };
+    const matchupScore = ([a, b]: Pairing) => {
+      const quality = scoreGameQuality({
+        court: 1, teamA: [players[a[0]]!, players[a[1]]!], teamB: [players[b[0]]!, players[b[1]]!],
+      }, qualityContext, options.qualityWeights);
+      // The matrices include retained history and earlier projected games.
+      return quality.score - ((partnerCount[a[0]]![a[1]] ?? 0) + (partnerCount[b[0]]![b[1]] ?? 0)) * (options.qualityWeights?.partners ?? 3)
+        - a.reduce((sum, x) => sum + b.reduce((inner, y) => inner + (opponentCount[x]![y] ?? 0), 0), 0) * (options.qualityWeights?.opponents ?? 1);
+    };
+
+    if (!isForcedSlot && options.minimumMatchQuality !== undefined && courtGroups.length) {
+      const reserves = available.filter(player => !selected.includes(player));
+      retryLowQualityCourts(
+        courtGroups, reserves, options.minimumMatchQuality,
+        group => Math.max(...viablePairings(group).map(matchupScore)),
+        (first, second, fromRest) => players[first]!.gender === players[second]!.gender &&
+          (consecutivePlayed[first] === 0) === (consecutivePlayed[second] === 0) &&
+          (!fromRest || (gamesPlayed[first] === gamesPlayed[second] && consecutivePlayed[first] === consecutivePlayed[second]
+            && consecutiveRested[first] === consecutiveRested[second])),
+        (before, after) => (!courtGroupHistory.has(groupKey(after)) || courtGroupHistory.has(groupKey(before))) &&
+          !(options.courtRestrictions ?? []).some(([a, b]) => after.includes(a) && after.includes(b)),
+      );
+      selected = courtGroups.flat();
+    }
     repeatedCourts.length = 0;
     courtGroups.forEach((group, index) => {
       if (courtGroupHistory.has(groupKey(group))) repeatedCourts.push(index);
@@ -702,24 +785,7 @@ export function* generateScheduleGen(
     const courts: Court[] = [];
 
     for (let c = 0; c < courtGroups.length; c++) {
-      const courtPlayers = courtGroups[c]!;
-
-      const pairings: [[number, number], [number, number]][] = [
-        [[courtPlayers[0]!, courtPlayers[1]!], [courtPlayers[2]!, courtPlayers[3]!]],
-        [[courtPlayers[0]!, courtPlayers[2]!], [courtPlayers[1]!, courtPlayers[3]!]],
-        [[courtPlayers[0]!, courtPlayers[3]!], [courtPlayers[1]!, courtPlayers[2]!]],
-      ];
-
-      // MM, FF, or MF — used to penalise unbalanced gender matchups
-      const genderType = (t: [number, number]): string => {
-        const a = players[t[0]]!.gender;
-        const b = players[t[1]]!.gender;
-        return a === 'M' && b === 'M' ? 'MM' : a === 'F' && b === 'F' ? 'FF' : 'MF';
-      };
-      const isWD = (t: [number, number]): boolean => genderType(t) === 'FF';
-
-      const mixedVsMixed = pairings.filter(([teamA, teamB]) => genderType(teamA) === 'MF' && genderType(teamB) === 'MF');
-      const pairingsToScore = mixedVsMixed.length > 0 ? mixedVsMixed : pairings;
+      const pairingsToScore = viablePairings(courtGroups[c]!);
 
       let bestPairing = pairingsToScore[0]!;
       let bestScore = Infinity;
@@ -743,20 +809,10 @@ export function* generateScheduleGen(
         // gaps are penalized softly so hard availability/format constraints win.
         const teamLevelGap = (team: [number, number]) => Math.max(0, Math.abs((players[team[0]]!.level ?? 3) - (players[team[1]]!.level ?? 3)) - 2) / 2;
         score += (teamLevelGap(tA) + teamLevelGap(tB)) * 12;
-        if (options.qualityWeights) {
-          const quality = scoreGameQuality({ court: c + 1, teamA: [players[tA[0]]!, players[tA[1]]!], teamB: [players[tB[0]]!, players[tB[1]]!] }, {
-            players, slot: slot + 1,
-            waited: Object.fromEntries(players.map((p, i) => [p.name, consecutiveRested[i] ?? 0])),
-            // Repeat matrices include both retained completed history and the
-            // newly projected plan, exactly once (kept slots alone do not).
-            history: [],
-            preferredPairs: (options.preferredPairs ?? []).map(([a, b]) => [players[a]!.name, players[b]!.name]),
-          }, options.qualityWeights);
-          score = -quality.score;
-          score += ((partnerCount[tA[0]]![tA[1]] ?? 0) + (partnerCount[tB[0]]![tB[1]] ?? 0)) * (options.qualityWeights.partners ?? 3);
-          score += tA.reduce((sum, a) => sum + tB.reduce((inner, b) => inner + (opponentCount[a]![b] ?? 0), 0), 0) * (options.qualityWeights.opponents ?? 1);
+        if (options.qualityWeights || options.minimumMatchQuality !== undefined) {
+          score = -matchupScore(pairing);
         }
-        score += rng() * 1.5;
+        score += rng() * (options.minimumMatchQuality === undefined ? 1.5 : 0.5);
         if (score < bestScore) {
           bestScore = score;
           bestPairing = pairing;
@@ -769,7 +825,7 @@ export function* generateScheduleGen(
         teamA: [players[teamA[0]] as PlayerInGame, players[teamA[1]] as PlayerInGame],
         teamB: [players[teamB[0]] as PlayerInGame, players[teamB[1]] as PlayerInGame],
       });
-      if (isWD(teamA) || isWD(teamB)) womenDoublesCount++;
+      if (genderType(teamA) === 'FF' || genderType(teamB) === 'FF') womenDoublesCount++;
 
       partnerCount[teamA[0]]![teamA[1]] = (partnerCount[teamA[0]]![teamA[1]] ?? 0) + 1;
       partnerCount[teamA[1]]![teamA[0]] = (partnerCount[teamA[1]]![teamA[0]] ?? 0) + 1;

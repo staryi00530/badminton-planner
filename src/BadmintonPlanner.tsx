@@ -314,6 +314,7 @@ function BadmintonPlanner() {
     return {
       preferMixedTeams,
       qualityWeights,
+      minimumMatchQuality: 0,
       preferredPairs: indexPairs(preferredPairs),
       courtRestrictions: indexPairs(courtRestrictions),
     };
@@ -1112,6 +1113,7 @@ function BadmintonPlanner() {
     playedGames={playedGames} completedGames={completedGames}
     onToggleLive={toggleSessionGame}
     onAdjustCourts={adjustCourtsAtSlot}
+    onReshuffleFromSlot={isGenerating || (sharedTarget && !isAdmin) ? undefined : slot => regenerateUpcoming(slot, 0)}
     blockedPlayerNames={blockedPlayerNames}
     fromSlot={changeSlot}
     liveCapacity={liveCapacity}

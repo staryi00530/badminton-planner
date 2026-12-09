@@ -156,7 +156,14 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   const liveQualities = live.map(game => ({ game, quality: scoreGameQuality(game.slot.courts[game.court]!, { players: props.players, slot: game.slot.slot, history: actualHistory, preferredPairs: props.preferredQualityPairs }, qualityWeights) }));
   const gameQualityScores = new Map([...projections, ...liveQualities].map(({ game, quality }) => [key(game.slot.slot, game.court), quality.score]));
   const gameQualityAssessments = new Map([...projections, ...liveQualities].map(({ game, quality }) => [key(game.slot.slot, game.court), quality]));
-  const gameProps = { ...props, blockedPlayerNames, gameQualityScores, gameQualityAssessments };
+  const firstUnstartedCourtBySlot = new Map<number, number>();
+  for (const game of pending) {
+    if (game.slot.slot >= changeSlot && !firstUnstartedCourtBySlot.has(game.slot.slot)) {
+      firstUnstartedCourtBySlot.set(game.slot.slot, game.court);
+    }
+  }
+  const reshuffleGameKeys = new Set([...firstUnstartedCourtBySlot].map(([slot, court]) => key(slot, court)));
+  const gameProps = { ...props, blockedPlayerNames, gameQualityScores, gameQualityAssessments, reshuffleGameKeys };
   return <div ref={props.scheduleRef} role="region" aria-label="Live session board" style={{ minWidth: 0, marginBottom: 24 }}>
     <SessionSummary players={props.players} liveGames={liveGames} completedGames={completedGames} result={result} fromSlot={fromSlot} staggerMode={props.staggerMode ?? 'none'} />
     {props.isAdmin && props.waitingPanel}
