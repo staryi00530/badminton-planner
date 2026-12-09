@@ -1,6 +1,11 @@
 import type { Player } from '../algorithm/types';
 export type IdentityPlayer = Pick<Player,'id'|'name'|'gender'|'aliases'|'statsKey'>;
 export const identityNameKey=(name:string)=>name.toLocaleLowerCase().replace(/\s+/g,' ').trim();
+export function sameSavedPlayer(a: IdentityPlayer, b: IdentityPlayer): boolean {
+  return (a.id != null && a.id === b.id) ||
+    (a.gender === b.gender && identityNameKey(a.name) === identityNameKey(b.name));
+}
+
 export function newPlayerId(): string {
   if (typeof crypto.randomUUID === 'function') return `player-${crypto.randomUUID()}`;
 
@@ -33,12 +38,12 @@ export function patchPlayerMetadata<T extends IdentityPlayer>(player:T,patch:Par
  return {...player,...patch,name,statsKey:player.statsKey??player.name,aliases:[...new Set([...(player.aliases??[]),...(name!==player.name?[player.name]:[])])]};
 }
 
-export type SavedRosterPlayer = IdentityPlayer & Pick<Player, 'level'>;
+export type SavedRosterPlayer = IdentityPlayer & Pick<Player, 'level' | 'quarantined'>;
 
-export function uniqueRosterPlayers(records: SavedRosterPlayer[]) {
-  const byId = new Map<string, SavedRosterPlayer>();
-  const byNameAndGender = new Map<string, SavedRosterPlayer>();
-  const options: SavedRosterPlayer[] = [];
+export function uniqueRosterPlayers<T extends SavedRosterPlayer>(records: T[]) {
+  const byId = new Map<string, T>();
+  const byNameAndGender = new Map<string, T>();
+  const options: T[] = [];
 
   for (const record of records) {
     const nameKey = `${identityNameKey(record.name)}:${record.gender}`;
@@ -48,6 +53,7 @@ export function uniqueRosterPlayers(records: SavedRosterPlayer[]) {
       option.id ??= record.id;
       option.statsKey ??= record.statsKey;
       option.level ??= record.level;
+      if (option.quarantined === undefined && record.quarantined !== undefined) option.quarantined = record.quarantined;
       const previousNames = identityNameKey(option.name) === identityNameKey(record.name) ? [] : [record.name];
       option.aliases = [...new Set([...(option.aliases ?? []), ...(record.aliases ?? []), ...previousNames])];
     } else {

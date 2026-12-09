@@ -1,5 +1,5 @@
 import type { Player, PlannerState } from '../types';
-import { patchPlayerMetadata } from './playerIdentity';
+import { patchPlayerMetadata, sameSavedPlayer } from './playerIdentity';
 
 type MetadataState = Pick<PlannerState,
   'result' | 'scores' | 'liveGames' | 'completedGames' | 'suspendedPlayerNames' |
@@ -39,9 +39,9 @@ export function playerMetadataPatch(state: MetadataState, before: Player, after:
       ...state.editLayout, courts: state.editLayout.courts.map(court => court.map(rename)),
       sitting: state.editLayout.sitting.map(rename),
     } : null,
-    playerHistory: state.playerHistory.map(player => matches(player) ? {
+    playerHistory: state.playerHistory.map(player => sameSavedPlayer(player, before) ? {
       ...patchPlayerMetadata(player, { name: after.name, gender: after.gender }),
-      ...(after.id ? { id: after.id } : {}),
+      ...(player.id || after.id ? { id: player.id ?? after.id } : {}),
       aliases: [...new Set([...(player.aliases ?? []), ...(after.aliases ?? []), ...(before.name !== after.name ? [before.name] : [])])],
       statsKey: player.statsKey ?? before.statsKey ?? before.name,
     } : player),

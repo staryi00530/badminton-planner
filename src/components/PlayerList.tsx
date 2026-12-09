@@ -1,6 +1,6 @@
 import AnnounceNameButton from './AnnounceNameButton';
 import PlayerLevelControl from './PlayerLevelControl';
-import { newPlayerId, uniqueRosterPlayers } from '../utils/playerIdentity';
+import { newPlayerId, sameSavedPlayer, uniqueRosterPlayers } from '../utils/playerIdentity';
 import { Fragment, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { C, DEFAULT_PLAYERS, FONT } from '../constants';
@@ -46,7 +46,7 @@ interface PlayerListProps {
   addImportedPlayers: (entries: ImportedPlayer[]) => void;
   addSelectedFromBank: (entries: Array<Pick<Player, 'id' | 'aliases' | 'statsKey' | 'name' | 'gender' | 'level'>>) => void;
   addToBank: (name: string, gender: 'M' | 'F') => void;
-  removeFromHistory: (name: string) => void;
+  removeFromHistory: (name: string, gender: Gender) => void;
   loadDefaults: () => void;
   resetPlayers: () => void;
   clearPlayers: () => void;
@@ -147,8 +147,9 @@ export default function PlayerList({
   const [importPreview, setImportPreview] = useState<ImportPreviewRow[]>([]);
   const [importMessage, setImportMessage] = useState('');
   if (!visible) return null;
-  const currentNames = new Set(players.map(p => p.name.toLowerCase()));
-  const bankUnsorted = (playerHistory || []).filter(p => !currentNames.has(p.name.toLowerCase()));
+  const currentNames = new Set(players.map(player => rosterNameKey(player.name)));
+  const bankUnsorted = playerHistory.filter(saved =>
+    !currentNames.has(rosterNameKey(saved.name)) && !players.some(player => sameSavedPlayer(saved, player)));
   const bankPlayers = sortPlayerIndicesForDisplay(bankUnsorted).map(index => bankUnsorted[index]!);
   const sortedIndices = sortPlayerIndicesForDisplay(players).filter(i => !players[i]!.quarantined);
 
@@ -162,7 +163,7 @@ export default function PlayerList({
   };
 
   const addSelected = () => {
-    addSelectedFromBank(bankPlayers.filter(p => selectedBank.has(p.name)));
+    addSelectedFromBank(bankPlayers.filter(p => selectedBank.has(existingMapping(p))));
     setSelectedBank(new Set());
   };
 
@@ -393,11 +394,11 @@ export default function PlayerList({
           {bankPlayers.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
               {bankPlayers.map(p => {
-                const isSelected = selectedBank.has(p.name);
+                const isSelected = selectedBank.has(existingMapping(p));
                 return (
                   <button
-                    key={p.name}
-                    onClick={() => toggleSelected(p.name)}
+                    key={existingMapping(p)}
+                    onClick={() => toggleSelected(existingMapping(p))}
                     title={isSelected ? `Deselect ${p.name}` : `Select ${p.name}`}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6,
@@ -409,7 +410,7 @@ export default function PlayerList({
                   >
                     {isSelected ? '✓' : '+'} {p.name}
                     <span
-                      onClick={e => { e.stopPropagation(); removeFromHistory(p.name); setSelectedBank(prev => { const n = new Set(prev); n.delete(p.name); return n; }); }}
+                      onClick={e => { e.stopPropagation(); removeFromHistory(p.name, p.gender); setSelectedBank(prev => { const n = new Set(prev); n.delete(existingMapping(p)); return n; }); }}
                       title="Remove from bank"
                       style={{ color: isSelected ? 'rgba(255,255,255,0.7)' : C.textMuted, fontSize: 13, lineHeight: 1 }}
                     >

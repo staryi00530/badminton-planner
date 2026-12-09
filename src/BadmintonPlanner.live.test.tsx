@@ -841,6 +841,33 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.queryByRole('group',{name:'Level for P1'})).not.toBeInTheDocument();
   });
 
+  it('merges existing bank duplicates and reuses the saved record when the roster is pasted', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('bp-bank-level-scale', '5');
+    localStorage.setItem('bp-player-history', JSON.stringify([
+      { id: 'chelsea', name: 'Chelsea Lee', gender: 'F', level: 4, aliases: ['Chel'] },
+      { id: 'duplicate', name: '  chelsea  lee ', gender: 'F', level: 3, aliases: ['Chels'] },
+      { id: 'other', name: 'Chelsea Lee', gender: 'M', level: 2 },
+    ]));
+    render(<BadmintonPlanner />);
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
+    await user.click(screen.getByText('Paste roster', { exact: true }));
+    await user.click(screen.getByLabelText('Paste attendee list'));
+    await user.paste('Chels');
+    await user.click(screen.getByRole('button', { name: 'Preview names' }));
+    await user.click(screen.getByRole('button', { name: 'Replace roster with 1 player' }));
+
+    const bank: Player[] = JSON.parse(localStorage.getItem('bp-player-history')!);
+    expect(bank.filter(player => player.name.trim().toLowerCase().replace(/\s+/g, ' ') === 'chelsea lee'))
+      .toEqual([
+        expect.objectContaining({ id: 'chelsea', name: 'Chelsea Lee', gender: 'F', level: 4, aliases: ['Chel', 'Chels'] }),
+        expect.objectContaining({ id: 'other', name: 'Chelsea Lee', gender: 'M', level: 2 }),
+      ]);
+    expect(JSON.parse(localStorage.getItem('bp-players')!)).toEqual([
+      expect.objectContaining({ id: 'chelsea', name: 'Chelsea Lee', level: 4 }),
+    ]);
+  });
+
   it('keeps pasted guests on the roster without automatically banking them', async () => {
     const user = userEvent.setup();
     const { unmount } = render(<BadmintonPlanner />);

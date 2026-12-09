@@ -11,7 +11,7 @@ import { sharedGameId } from './utils/sharedSession';
 import { playerViewUrl } from './utils/playerView';
 import { newLiveEditConflicts } from './utils/liveEditValidation';
 import { type QualityWeights } from './utils/gameQuality';
-import { normalizePlayerIdentities } from './utils/playerIdentity';
+import { normalizePlayerIdentities, sameSavedPlayer } from './utils/playerIdentity';
 import { playerMetadataPatch } from './utils/playerMetadataPatch';
 import type { Player, PlayerInGame } from './algorithm/types';
 import { extractState, generateSchedule, normalizeUnstartedMixedCourts, recomputeStats } from './algorithm/scheduler';
@@ -201,8 +201,7 @@ function BadmintonPlanner() {
 
   useEffect(() => {
     if (players.length === 0) return;
-    const known = new Set(playerHistory.map(p => p.name.toLowerCase()));
-    const newOnes = players.filter(p => !p.sessionGuest && !known.has(p.name.toLowerCase()));
+    const newOnes = players.filter(player => !player.sessionGuest && !playerHistory.some(saved => sameSavedPlayer(player, saved)));
     if (newOnes.length === 0) return;
     patchState({
       playerHistory: [...playerHistory, ...newOnes.map(p => ({ id: p.id, name: p.name, gender: p.gender, level: p.level, aliases: p.aliases, statsKey: p.statsKey }))],

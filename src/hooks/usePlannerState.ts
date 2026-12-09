@@ -4,7 +4,7 @@ import { DEFAULT_GAME_MINUTES, DEFAULT_TOTAL_MINUTES } from '../constants';
 import type { PlannerPersistedState, PlannerState } from '../types';
 import { captureUndoSnapshot, EMPTY_QUEUE_STATE } from '../utils/undoSnapshot';
 import { plannerStorageKey, seedBetaPlannerStorage } from '../utils/plannerStorage';
-import { normalizePlayerIdentities } from '../utils/playerIdentity';
+import { normalizePlayerIdentities, uniqueRosterPlayers } from '../utils/playerIdentity';
 import { makePlayedGame, mergePlayedGames, migratePlayedGames } from '../utils/playedHistory';
 
 const STORAGE_KEYS = {
@@ -67,7 +67,7 @@ function createInitialState(): PlannerState {
   } catch {}
 
   const storedPlayers = loadState<PlannerState['players']>(STORAGE_KEYS.players, []);
-  const storedHistory = loadState<PlannerState['playerHistory']>(STORAGE_KEYS.playerHistory, []);
+  const storedHistory = uniqueRosterPlayers(loadState<PlannerState['playerHistory']>(STORAGE_KEYS.playerHistory, []));
   const migrateLevel = (level: PlannerState['levelInput'] | undefined, legacyLevels: boolean): PlannerState['levelInput'] =>
     level == null ? 3 : legacyLevels && level <= 3 ? (2 * level - 1) as PlannerState['levelInput'] : level;
   const result = loadState<PlannerState['result']>(STORAGE_KEYS.result, null);
@@ -157,11 +157,12 @@ function plannerReducer(state: PlannerState, action: PlannerAction): PlannerStat
     case 'restoreUndo':
       return state.undoSnapshot ? { ...state, ...state.undoSnapshot, undoSnapshot: null } : state;
     case 'set':
-      return ['players', 'result', 'liveGames', 'completedGames', 'suspendedPlayerNames', 'staggerMode', 'historyEpoch'].includes(action.key)
+      return ['players', 'result', 'liveGames', 'completedGames', 'suspendedPlayerNames', 'staggerMode', 'historyEpoch', 'playerHistory'].includes(action.key)
         ? plannerReducer(state, { type: 'patch', value: { [action.key]: action.value } })
         : { ...state, [action.key]: action.value };
     case 'patch': {
       const next = { ...state, ...action.value, ...(action.value.result === null ? { ...EMPTY_QUEUE_STATE, undoSnapshot: null } : {}) };
+      if (action.value.playerHistory !== undefined) next.playerHistory = uniqueRosterPlayers(action.value.playerHistory);
       const finalize = (value: PlannerState) => ({ ...value, waitingClock: action.value.waitingClock !== undefined ? action.value.waitingClock : reconcileWaitingClock(state.waitingClock, state, value, Date.now(), { reset: value.historyEpoch !== state.historyEpoch }) });
       if (action.value.playedGames !== undefined) return finalize(next);
       let history = migratePlayedGames(state.result, state.players, state.completedGames, state.scores, state.playedGames);

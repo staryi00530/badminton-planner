@@ -1,4 +1,4 @@
-import { identityNameKey, newPlayerId, patchPlayerMetadata, resolvePlayerIdentity } from '../utils/playerIdentity';
+import { identityNameKey, newPlayerId, patchPlayerMetadata, resolvePlayerIdentity, sameSavedPlayer } from '../utils/playerIdentity';
 import type { ImportedPlayer } from '../utils/rosterPaste';
 import { useCallback } from 'react';
 import { DEFAULT_PLAYERS } from '../constants';
@@ -64,9 +64,7 @@ export function usePlayerRoster({ players, playerHistory, nameInput, genderInput
     if (replacement.length === 0) return;
     let aliasesChanged = false;
     const updatedHistory = playerHistory.map(saved => {
-      const imported = replacement.find(player =>
-        (saved.id != null && saved.id === player.id) ||
-        (saved.gender === player.gender && identityNameKey(saved.name) === identityNameKey(player.name)));
+      const imported = replacement.find(player => sameSavedPlayer(saved, player));
       if (!imported?.aliases?.length) return saved;
 
       const aliases = [...new Set([...(saved.aliases ?? []), ...imported.aliases])];
@@ -84,13 +82,14 @@ export function usePlayerRoster({ players, playerHistory, nameInput, genderInput
 
   const addToBank = useCallback((name: string, gender: Player['gender']) => {
     const trimmed = name.trim();
-    if (!trimmed || playerHistory.some(p => p.name.toLowerCase() === trimmed.toLowerCase())) return;
-    const known=resolvePlayerIdentity(trimmed,players);
+    if (!trimmed || playerHistory.some(saved => sameSavedPlayer(saved, { name: trimmed, gender }))) return;
+    const known = resolvePlayerIdentity(trimmed, players.filter(player => player.gender === gender));
     patchState({ playerHistory: [...playerHistory, known ? {id:known.id??newPlayerId(),statsKey:known.statsKey??known.name,name:known.name,gender:known.gender,level:known.level??3,aliases:known.aliases,quarantined:known.quarantined} : { id: newPlayerId(), statsKey: trimmed, name: trimmed, gender, level: 3 }] });
   }, [playerHistory, players]);
 
-  const removeFromHistory = useCallback((name: string) => {
-    patchState({ playerHistory: playerHistory.filter(p => p.name.toLowerCase() !== name.toLowerCase()) });
+  const removeFromHistory = useCallback((name: string, gender?: Player['gender']) => {
+    patchState({ playerHistory: playerHistory.filter(player =>
+      identityNameKey(player.name) !== identityNameKey(name) || (gender !== undefined && player.gender !== gender)) });
   }, [playerHistory]);
 
   const removePlayer = useCallback((idx: number) => {
@@ -102,12 +101,14 @@ export function usePlayerRoster({ players, playerHistory, nameInput, genderInput
       const before=players[idx];
       if(!before || typeof value!=='number' || ![1,2,3,4,5].includes(value)) return;
       const level=value as NonNullable<Player['level']>;
-      const bankMatch=resolvePlayerIdentity(before.name,playerHistory,before.id);
-      const metadata={id:before.id??bankMatch?.id??newPlayerId(),name:before.name,gender:before.gender,
+      const bankMatch = playerHistory.find(saved => before.id != null && before.id === saved.id)
+        ?? playerHistory.find(saved => sameSavedPlayer(before, saved))
+        ?? resolvePlayerIdentity(before.name, playerHistory.filter(saved => saved.gender === before.gender));
+      const metadata={id:bankMatch?.id??before.id??newPlayerId(),name:before.name,gender:before.gender,
         statsKey:before.statsKey??bankMatch?.statsKey??before.name,
         aliases:[...new Set([...(bankMatch?.aliases??[]),...(before.aliases??[])])],
         ...(before.quarantined!==undefined?{quarantined:before.quarantined}:{}),level};
-      patchState({players:players.map((player,i)=>i===idx?{...player,id:metadata.id,level}:player),
+      patchState({players:players.map((player,i)=>i===idx?{...player,id:player.id??metadata.id,level}:player),
         ...(bankMatch
           ? { playerHistory: playerHistory.map(player => player === bankMatch ? { ...player, ...metadata } : player) }
           : before.sessionGuest ? {} : { playerHistory: [...playerHistory, metadata] }),
@@ -119,7 +120,7 @@ export function usePlayerRoster({ players, playerHistory, nameInput, genderInput
       if(field==='name' && (!String(value).trim() || players.some((p,i)=>i!==idx && p.name.toLocaleLowerCase()===String(value).trim().toLocaleLowerCase()))) return;
       const after=patchPlayerMetadata(before, {[field]: value} as Partial<Pick<Player,'name'|'gender'>>);
       const { sessionGuest: _sessionGuest, ...bankMetadata } = after;
-      patchState({players:players.map((p,i)=>i===idx?after:p), playerHistory:playerHistory.map(p=>(before.id?p.id===before.id:p.name===before.name)?{...p,...bankMetadata}:p), undoSnapshot:null, ...onPlayerMetadataChange?.(before,after)});
+      patchState({players:players.map((p,i)=>i===idx?after:p), playerHistory:playerHistory.map(p=>sameSavedPlayer(p,before)?{...p,...bankMetadata,id:p.id??after.id}:p), undoSnapshot:null, ...onPlayerMetadataChange?.(before,after)});
       return;
     }
     patchState({
@@ -130,9 +131,7 @@ export function usePlayerRoster({ players, playerHistory, nameInput, genderInput
   }, [players, playerHistory, scheduleActive, onPlayerMetadataChange, patchState]);
 
   const updateSavedPlayerLevel = (selected: Pick<Player, 'id' | 'name' | 'gender'>, level: NonNullable<Player['level']>) => {
-    const matches = (player: Pick<Player, 'id' | 'name' | 'gender'>) =>
-      (selected.id != null && selected.id === player.id) ||
-      (selected.gender === player.gender && identityNameKey(selected.name) === identityNameKey(player.name));
+    const matches = (player: Player | PlannerState['playerHistory'][number]) => sameSavedPlayer(selected, player);
     const rosterIndex = players.findIndex(matches);
     if (rosterIndex >= 0) {
       updatePlayer(rosterIndex, 'level', level);
