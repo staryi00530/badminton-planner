@@ -894,6 +894,7 @@ describe('BadmintonPlanner live game flow', () => {
   });
 
   it('manages roster and bank-only levels in an admin tab', async () => {
+    const user = userEvent.setup();
     window.ADMIN_PIN = '1234';
     localStorage.setItem('bp-player-history', JSON.stringify([{ name: 'Bank only', gender: 'F', level: 3 }]));
     const { unmount } = render(<BadmintonPlanner />);
@@ -907,12 +908,23 @@ describe('BadmintonPlanner live game flow', () => {
       fireEvent.click(within(screen.getByRole('group', { name: `Level for ${name}` })).getByRole('button', { name: value }));
     setLevel('P1', '5');
     setLevel('Bank only', '4');
+    const levelSections = screen.getAllByRole('region', { name: /^Level \d/ });
+    expect(levelSections.slice(0, 2).map(section => within(section).getByRole('heading').textContent))
+      .toEqual(['Level 5 (1)', 'Level 4 (1)']);
+    expect(within(levelSections[0]!).getByRole('group', { name: 'Level for P1' })).toBeInTheDocument();
+    expect(within(levelSections[1]!).getByRole('group', { name: 'Level for Bank only' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find a player' }), { target: { value: 'Bank only' } });
     const exportLink = screen.getByRole('link', { name: 'Export CSV' });
     expect(exportLink).toHaveAttribute('download', 'badminton-player-levels.csv');
     const csv = decodeURIComponent(exportLink.getAttribute('href')!.split(',')[1]!);
     expect(csv).toContain('"Bank only","F",4');
     expect(csv).toContain('"P1","M",5');
+    await user.click(screen.getByRole('button', { name: 'Copy JSON' }));
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual(expect.arrayContaining([
+      { name: 'Bank only', gender: 'F', level: 4, aliases: [] },
+      { name: 'P1', gender: 'M', level: 5, aliases: [] },
+    ]));
+    expect(screen.getByText('Player levels copied.')).toHaveAttribute('role', 'status');
     expect(JSON.parse(localStorage.getItem('bp-player-history')!)).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'P1', level: 5 }),
       expect.objectContaining({ name: 'Bank only', level: 4 }),
@@ -930,6 +942,7 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.queryByRole('button', { name: 'Levels' })).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Level for Bank only' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Export CSV' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy JSON' })).not.toBeInTheDocument();
   });
 
   it('keeps the device-only mode and level guidance visible across Live and Setup', async () => {

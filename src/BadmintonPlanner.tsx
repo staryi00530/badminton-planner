@@ -73,9 +73,14 @@ function copyText(text: string, onCopied?: () => void) {
   document.body.appendChild(ta);
   ta.select();
   try {
-    if (document.execCommand('copy')) onCopied?.();
-  } catch {}
-  document.body.removeChild(ta);
+    const copied = document.execCommand('copy');
+    if (copied) onCopied?.();
+    return copied;
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+  }
 }
 
 function playerNamesLineup(names: string[]) {
@@ -1240,7 +1245,7 @@ function BadmintonPlanner() {
 
         {activeTab === 'pairings' && <PairingsTab players={players} result={result} completedGames={completedGames} scores={scores} />}
 
-        {selectedTab === 'levels' && <LevelsTab players={players} playerHistory={playerHistory} onChange={updateSavedPlayerLevel} />}
+        {selectedTab === 'levels' && <LevelsTab players={players} playerHistory={playerHistory} onChange={updateSavedPlayerLevel} onCopy={copyText} />}
 
         {activeTab === 'about' && <AboutTab />}
 
