@@ -14,6 +14,7 @@ export interface ExtraCourt {
 
 export type StaggerMode = 'none' | 'group' | 'custom';
 export type PreferredPair = [string, string];
+export type CourtRestriction = [string, string];
 
 export interface PlannerResult {
   planId?: string;
@@ -104,6 +105,7 @@ export interface SharePayload {
   /** Public session availability only; private balancing levels are never shared. */
   q?: number[];
   guests?: number[];
+  courtRestrictions?: CourtRestriction[];
   cfg?: { g?: number; c?: number; capacityProgressFloorSlot?: number; totalMinutes?: number; sessionStart?: string; staggerMode?: StaggerMode; extraCourt?: ExtraCourt; courtOverrides?: Record<number, number> };
   availability?: Array<{ from: number; to: number; group?: string; leavesAt?: number | null }>;
   runtime?: { live?: GameRef[]; completed?: GameRef[]; suspended?: string[]; waitingClock?: WaitingClockState };
@@ -178,6 +180,7 @@ export interface PlannerState extends QueueRuntimeState {
   isSharedSession: boolean;
   preferMixedTeams: boolean;
   preferredPairs: PreferredPair[];
+  courtRestrictions: CourtRestriction[];
   isConfirmed: boolean;
   pendingOverwrite: 'generate' | 'clear' | 'import' | 'regenerateRemaining' | null;
   shareNotice: 'loading' | 'loaded' | 'saved' | 'expired' | 'not_found' | 'error' | 'save_error' | 'invalid' | null;
@@ -227,6 +230,7 @@ export interface PlannerPersistedState {
   isConfirmed: boolean;
   preferMixedTeams: boolean;
   preferredPairs: PreferredPair[];
+  courtRestrictions: CourtRestriction[];
   loadedPlanId: number | null;
 }
 

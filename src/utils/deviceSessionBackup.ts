@@ -70,7 +70,7 @@ export function persistDeviceSessionCopy(state: PlannerState, qualityWeights: Qu
     sessionStart: 'bp-sessionStart', result: 'bp-result', liveGames: 'bp-live-games',
     completedGames: 'bp-completed-games', suspendedPlayerNames: 'bp-suspended-player-names',
     waitingClock: 'bp-waiting-clock', scores: 'bp-scores', playedGames: 'bp-played-games', historyEpoch: 'bp-history-epoch',
-    preferMixedTeams: 'bp-prefer-mixed-teams', preferredPairs: 'bp-preferred-pairs',
+    preferMixedTeams: 'bp-prefer-mixed-teams', preferredPairs: 'bp-preferred-pairs', courtRestrictions: 'bp-court-restrictions',
     isConfirmed: 'bp-is-confirmed', loadedPlanId: 'bp-loaded-plan-id', activeTab: 'bp-active-tab',
   } satisfies Partial<Record<keyof PlannerState, string>>;
   // Archive, all-time results and authentication are deliberately outside this transaction.

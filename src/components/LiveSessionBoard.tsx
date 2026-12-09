@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { SlotResult } from '../algorithm/types';
 import { C, FONT } from '../constants';
 import { liveQueueDebug } from '../utils/liveQueue';
-import type { StaggerMode } from '../types';
+import { findCourtRestriction } from '../utils/courtRestrictions';
+import type { CourtRestriction, StaggerMode } from '../types';
 import { LucideIcon } from './PlannerModals';
 import { SessionSummary } from './SessionStatusPanel';
 import ScheduleGrid, { ScheduleGame, type ScheduledGame, type ScheduleGridProps } from './ScheduleGrid';
@@ -14,6 +15,7 @@ interface LiveSessionBoardProps extends ScheduleGridProps {
   staggerMode?: StaggerMode;
   changeSlot?: number;
   changeCapacity?: number;
+  courtRestrictions?: CourtRestriction[];
   preferredQualityPairs?: Array<[string, string]>;
   qualityWeights?: QualityWeights;
   onQualityWeightsChange?: (weights: QualityWeights) => void;
@@ -58,7 +60,11 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   const waitingReason = (game: ScheduledGame) => {
     const court = game.slot.courts[game.court];
     if (!court) return '';
-    return [...court.teamA, ...court.teamB].filter(player => blockedPlayerNames.has(player.name)).map(player => {
+    const lineup = [...court.teamA, ...court.teamB];
+    if (findCourtRestriction(lineup.map(player => player.name), props.courtRestrictions)) {
+      return 'Court restriction. Edit the lineup or regenerate upcoming games.';
+    }
+    return lineup.filter(player => blockedPlayerNames.has(player.name)).map(player => {
       const lane = busyPlayers.get(player.name);
       return lane ? `${player.name} is still playing on Court ${lane}.` : `${player.name} is unavailable for this game.`;
     }).join(' ');

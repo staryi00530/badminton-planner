@@ -13,6 +13,7 @@ export interface OrganizerSetup {
     /** Organizer-only forecast snapshots retain ledger-seeded totals after rerolls. */
     forecast?: { gamesPlayed: number[]; slots: Array<Pick<SlotResult, 'slot' | 'playerState' | 'repeatedCourts'>> };
     preferMixedTeams: boolean;
+    courtRestrictions?: PlannerState['courtRestrictions'];
     preferredPairs: PlannerState['preferredPairs'];
     qualityWeights: QualityWeights;
     fromSlot: number;
@@ -62,6 +63,8 @@ function validate(value: unknown, now: number): OrganizerSetup {
     if (!s || s.v !== 1 || (!Number.isFinite(s.createdAt) || s.createdAt < 0) || s.createdAt > now + 60000 || now - s.createdAt > TTL || !Array.isArray(s.players) || s.players.length > 500
         || !Array.isArray(s.playerHistory) || s.playerHistory.length > 2000 || typeof s.hasPlan !== 'boolean' || typeof s.preferMixedTeams !== 'boolean'
         || (s.preserveLineups !== undefined && typeof s.preserveLineups !== 'boolean') || !int(s.fromSlot, 1) || !int(s.fromSlotCourts, 0, 5) || !Array.isArray(s.preferredPairs) || s.preferredPairs.length > 10000
+        || (s.courtRestrictions !== undefined && (!Array.isArray(s.courtRestrictions) || s.courtRestrictions.length > 10000
+            || s.courtRestrictions.some(pair => !Array.isArray(pair) || pair.length !== 2 || !pair.every(text) || pair[0] === pair[1])))
         || s.preferredPairs.some(p => !Array.isArray(p) || p.length !== 2 || !p.every(text) || p[0] === p[1]))
         throw invalid();
     const players = s.players.map(p => player(p, true)), playerHistory = s.playerHistory.map(p => player(p as Player, false));
@@ -100,12 +103,12 @@ function validate(value: unknown, now: number): OrganizerSetup {
     const publicSession = buildSharePayload({ result: d.result, playersWithAvailability: d.players, gameMinutes: d.gameMinutes, numCourts: d.numCourts, scores: d.scores, isConfirmed: d.isConfirmed,
         settings: { totalMinutes: d.totalMinutes, sessionStart: d.sessionStart, staggerMode: d.staggerMode, extraCourt: { enabled: d.extraCourt.enabled, startMin: d.extraCourt.startMin, durationMin: d.extraCourt.durationMin }, courtOverrides: { ...d.courtOverrides } },
         runtime: { live: refs(d.liveGames), completed: refs(d.completedGames), suspended: [...d.suspendedPlayerNames], waitingClock: d.waitingClock }, includeScoreDrafts: true, playedGames: publicPlayedGames(p.history), historyEpoch: d.historyEpoch })!;
-    return { v: 1, createdAt: s.createdAt, players, playerHistory, publicSession, hasPlan: s.hasPlan, ...(forecast ? { forecast } : {}), ...(s.preserveLineups !== undefined ? { preserveLineups: s.preserveLineups } : {}), preferMixedTeams: s.preferMixedTeams, preferredPairs: s.preferredPairs.map(p => [p[0], p[1]]), qualityWeights, fromSlot: s.fromSlot, fromSlotCourts: s.fromSlotCourts };
+    return { v: 1, createdAt: s.createdAt, players, playerHistory, publicSession, hasPlan: s.hasPlan, ...(forecast ? { forecast } : {}), ...(s.preserveLineups !== undefined ? { preserveLineups: s.preserveLineups } : {}), preferMixedTeams: s.preferMixedTeams, ...(s.courtRestrictions?.length ? { courtRestrictions: structuredClone(s.courtRestrictions) } : {}), preferredPairs: s.preferredPairs.map(p => [p[0], p[1]]), qualityWeights, fromSlot: s.fromSlot, fromSlotCourts: s.fromSlotCourts };
 }
 export function buildOrganizerSetup(s: PlannerState, qualityWeights: QualityWeights, now = Date.now()): OrganizerSetup {
     const publicSession = buildSharePayload({ result: s.result ?? { schedule: [] }, playersWithAvailability: s.players, gameMinutes: s.gameMinutes, numCourts: s.numCourts, scores: s.scores, isConfirmed: s.isConfirmed,
         settings: { totalMinutes: s.totalMinutes, sessionStart: s.sessionStart, staggerMode: s.staggerMode, extraCourt: s.extraCourt, courtOverrides: s.courtOverrides }, runtime: { live: s.liveGames, completed: s.completedGames, suspended: s.suspendedPlayerNames, waitingClock: s.waitingClock }, includeScoreDrafts: true, playedGames: s.playedGames, historyEpoch: s.historyEpoch })!;
-    return validate({ v: 1, createdAt: now, players: s.players, playerHistory: s.playerHistory, publicSession, hasPlan: !!s.result, ...(s.result ? { forecast: { gamesPlayed: s.result.gamesPlayed, slots: s.result.schedule.map(slot => ({slot:slot.slot,playerState:slot.playerState,repeatedCourts:slot.repeatedCourts})) } } : {}), ...(s.result?.preserveLineups !== undefined ? { preserveLineups: s.result.preserveLineups } : {}), preferMixedTeams: s.preferMixedTeams, preferredPairs: s.preferredPairs, qualityWeights, fromSlot: s.fromSlot, fromSlotCourts: s.fromSlotCourts }, now);
+    return validate({ v: 1, createdAt: now, players: s.players, playerHistory: s.playerHistory, publicSession, hasPlan: !!s.result, ...(s.result ? { forecast: { gamesPlayed: s.result.gamesPlayed, slots: s.result.schedule.map(slot => ({slot:slot.slot,playerState:slot.playerState,repeatedCourts:slot.repeatedCourts})) } } : {}), ...(s.result?.preserveLineups !== undefined ? { preserveLineups: s.result.preserveLineups } : {}), preferMixedTeams: s.preferMixedTeams, ...(s.courtRestrictions?.length ? { courtRestrictions: structuredClone(s.courtRestrictions) } : {}), preferredPairs: s.preferredPairs, qualityWeights, fromSlot: s.fromSlot, fromSlotCourts: s.fromSlotCourts }, now);
 }
 export function organizerSetupPatch(setup: OrganizerSetup): Partial<PlannerState> {
     const s = validate(setup, Date.now()), d = reconstructScheduleFromSharePayload(s.publicSession, { currentGameMinutes: s.publicSession.cfg!.g!, currentNumCourts: s.publicSession.cfg!.c! });
@@ -115,7 +118,7 @@ export function organizerSetupPatch(setup: OrganizerSetup): Partial<PlannerState
             playerState: structuredClone(s.forecast!.slots[i]!.playerState), repeatedCourts: [...s.forecast!.slots[i]!.repeatedCourts] })) } : {}),
         ...(s.preserveLineups !== undefined ? { preserveLineups: s.preserveLineups } : {})
     } : null;
-    return { ...d, players: structuredClone(s.players), playerHistory: structuredClone(s.playerHistory), result, preferMixedTeams: s.preferMixedTeams, preferredPairs: structuredClone(s.preferredPairs), fromSlot: s.fromSlot, fromSlotCourts: s.fromSlotCourts,
+    return { ...d, players: structuredClone(s.players), playerHistory: structuredClone(s.playerHistory), result, preferMixedTeams: s.preferMixedTeams, courtRestrictions: structuredClone(s.courtRestrictions ?? []), preferredPairs: structuredClone(s.preferredPairs), fromSlot: s.fromSlot, fromSlotCourts: s.fromSlotCourts,
         undoSnapshot: null, loadedPlanId: null, scheduleDirty: false, editingSlot: null, editLayout: null, pendingOverwrite: null, sessionChangeNotice: null, pendingSessionChange: null, queueAdjustment: null, queuePromotionPrompt: null };
 }
 function encode(bytes: Uint8Array): string {

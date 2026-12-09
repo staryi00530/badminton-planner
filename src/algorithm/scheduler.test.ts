@@ -3,6 +3,26 @@ import { generateSchedule, generateScheduleGen, extractState, recomputeStats, no
 import type { Court, Player, SlotResult } from './types.js';
 import { matchingWaitingGroups } from './formatGroups';
 
+describe('hard court restrictions', () => {
+  it('finds an available substitute to keep a restricted pair off the same court', () => {
+    const players = makePlayers(5, 0);
+    const plan = generateSchedule(players, 6, Array(6).fill(1), 0, null, null,
+      { courtRestrictions: [[0, 1]] }, seededRng(4))!;
+    for (const slot of plan.schedule) {
+      expect(slot.courts).toHaveLength(1);
+      const names = [...slot.courts[0]!.teamA, ...slot.courts[0]!.teamB].map(player => player.name);
+      expect(names.includes(players[0]!.name) && names.includes(players[1]!.name)).toBe(false);
+    }
+  });
+
+  it('leaves a court empty when its only four eligible players conflict', () => {
+    const plan = generateSchedule(makePlayers(4, 0), 1, [1], 0, null, null,
+      { courtRestrictions: [[0, 1]] }, seededRng(4))!;
+    expect(plan.schedule[0]?.courts).toEqual([]);
+    expect(plan.gamesPlayed).toEqual([0, 0, 0, 0]);
+  });
+});
+
 describe('waiting cohorts', () => {
   it('does not invent waiting credit in a consumed zero-budget gap', () => {
     const players = makePlayers(8);

@@ -16,6 +16,24 @@ function session(): SharePayload {
 }
 
 describe('shared session transactions', () => {
+  it('blocks an explicitly started or substituted lineup that contains a restricted pair', () => {
+    const base = session();
+    base.runtime = { live: [], completed: [] };
+    const start = { type: 'start' as const, id: 'start', gameId: sharedGameId(base, 1, 0) };
+    expect(applySharedAction({ ...base, courtRestrictions: [['P0', 'P1']] }, start)).toBeNull();
+    expect(applySharedAction({ ...base, courtRestrictions: [['P0', 'P8']] }, {
+      ...start, replacements: [{ replacee: 'P1', replacer: 'P8' }],
+    })).toBeNull();
+    expect(applySharedAction({ ...base, courtRestrictions: [['P0', 'P8']] }, start)?.runtime?.live).toHaveLength(1);
+  });
+
+  it('finishes an existing game and skips a restricted upcoming court during promotion', () => {
+    const base = { ...session(), courtRestrictions: [['P0', 'P1'], ['P8', 'P9']] as SharePayload['courtRestrictions'] };
+    const next = applySharedAction(base, { type: 'finish', id: 'finish', gameId: sharedGameId(base, 1, 0) })!;
+    expect(next.runtime?.completed).toHaveLength(1);
+    expect(next.runtime?.live).toEqual([base.runtime?.live?.[1]]);
+  });
+
   it('tracks waiting through session start, promotion, unrelated Finish and guarded Undo', () => {
     const base = session();
     base.slots.push({ ...base.slots[0]!, s: 3 });

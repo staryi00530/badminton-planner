@@ -5,7 +5,7 @@ const before:Player={id:'a',name:'Alice',gender:'F',statsKey:'Alice original',av
 const after:Player={...before,name:'Alicia',gender:'M',aliases:['Alice']};
 function fixture():Parameters<typeof playerMetadataPatch>[0] {
  const a={id:'a',name:'Alice',gender:'F' as const}; const b={id:'b',name:'Bob',gender:'M' as const};
- return { result:{schedule:[{slot:1,courts:[{court:1,teamA:[a,b],teamB:[b,b]}],sitting:[a],playerState:[{...a,total:4,conPlayed:1,conRested:0,playing:true,available:true}],repeatedCourts:[]}],gamesPlayed:[4,3]},scores:{'1:0':{a:'21',b:'19',applied:true,teamA:['Alice','Bob'],teamB:['Bob','Bob']}},liveGames:[{slot:1,court:0,displayCourt:3,players:['Alice','Bob','Bob','Bob']}],completedGames:[{slot:2,court:0,players:['Alice']}],suspendedPlayerNames:['Alice'],preferredPairs:[['Alice','Bob']],editLayout:{courts:[['Alice','Bob']],sitting:['Alice']},playerHistory:[{...before,level:5,quarantined:true}] };
+ return { result:{schedule:[{slot:1,courts:[{court:1,teamA:[a,b],teamB:[b,b]}],sitting:[a],playerState:[{...a,total:4,conPlayed:1,conRested:0,playing:true,available:true}],repeatedCourts:[]}],gamesPlayed:[4,3]},scores:{'1:0':{a:'21',b:'19',applied:true,teamA:['Alice','Bob'],teamB:['Bob','Bob']}},liveGames:[{slot:1,court:0,displayCourt:3,players:['Alice','Bob','Bob','Bob']}],completedGames:[{slot:2,court:0,players:['Alice']}],suspendedPlayerNames:['Alice'],preferredPairs:[['Alice','Bob']],courtRestrictions:[['Alice','Bob']],editLayout:{courts:[['Alice','Bob']],sitting:['Alice']},playerHistory:[{...before,level:5,quarantined:true}] };
 }
 describe('playerMetadataPatch',()=>{
  it('updates identity metadata everywhere while retaining exact lineup positions and score values',()=>{
@@ -21,6 +21,7 @@ describe('playerMetadataPatch',()=>{
  expect(patch.liveGames![0]).toEqual({...state.liveGames[0],players:['Alicia','Bob','Bob','Bob']});
  expect(patch.completedGames![0]!.players).toEqual(['Alicia']);
  expect(patch.suspendedPlayerNames).toEqual(['Alicia']);expect(patch.preferredPairs).toEqual([['Alicia','Bob']]);
+ expect(patch.courtRestrictions).toEqual([['Alicia','Bob']]);
  expect(patch.editLayout).toEqual({courts:[['Alicia','Bob']],sitting:['Alicia']});
  expect(patch.playerHistory![0]).toMatchObject({id:'a',name:'Alicia',gender:'M',statsKey:'Alice original',aliases:['Alice'],level:5,quarantined:true});
  expect(state).toEqual(original);expect(patch).not.toHaveProperty('scheduleDirty');

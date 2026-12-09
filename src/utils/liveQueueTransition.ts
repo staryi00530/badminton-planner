@@ -1,5 +1,6 @@
 import type { ForcedFirstSlot, Player } from '../algorithm/types';
-import type { PlannerResult, RuntimePatch, ScoresMap, WinLossMap } from '../types';
+import { findCourtRestriction } from './courtRestrictions';
+import type { CourtRestriction, PlannerResult, RuntimePatch, ScoresMap, WinLossMap } from '../types';
 import type { GameRef } from './liveQueue';
 
 type ScheduleLike = PlannerResult['schedule'];
@@ -83,6 +84,7 @@ export interface LiveQueueTransitionInput {
   capacity: number;
   changedSlot: number;
   suspendedPlayerNames: string[];
+  courtRestrictions?: CourtRestriction[];
 }
 
 export interface LiveQueueTransitionResult {
@@ -142,7 +144,8 @@ export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 
   const suspendedNames = new Set(input.suspendedPlayerNames);
   const candidates = input.schedule
     .flatMap(slot => slot.courts.map((_, court) => ({ slot: slot.slot, court })))
-    .filter(game => game.slot > input.changedSlot && !completedKeys.has(gameKey(game)) && !liveKeys.has(gameKey(game)))
+    .filter(game => game.slot > input.changedSlot && !completedKeys.has(gameKey(game)) && !liveKeys.has(gameKey(game))
+      && !findCourtRestriction(courtPlayers(input.schedule, game), input.courtRestrictions))
     .slice(0, 2);
   const first = candidates[0] ?? null;
   if (!first) return { first: null, firstBlockedPlayers: [], lookahead: null, mode: 'substitute-first' };
@@ -181,7 +184,7 @@ export function reconcileLiveQueue(input: LiveQueueTransitionInput): LiveQueueTr
       const candidate = { slot: slot.slot, court };
       if (!playableCandidate(schedule, candidate, liveGames, completedGames, suspendedNames)) continue;
       const players = courtPlayers(schedule, candidate);
-      if (players.some(name => blockedNames.has(name))) continue;
+      if (players.some(name => blockedNames.has(name)) || findCourtRestriction(players, input.courtRestrictions)) continue;
       liveGames.push(candidate);
       promotedGames.push(candidate);
       players.forEach(name => blockedNames.add(name));

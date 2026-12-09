@@ -17,6 +17,7 @@ export function buildSharePayload({
   includeScoreDrafts = false,
   playedGames,
   historyEpoch = 0,
+  courtRestrictions,
 }: {
   result: Pick<PlannerResult, 'schedule' | 'planId' | 'capacityProgressFloorSlot'> | null;
   playersWithAvailability: { id?: string; name: string; gender: string; quarantined?: boolean; sessionGuest?: boolean; availFrom?: number; availTo?: number; group?: string; leavesAt?: number | null }[];
@@ -29,6 +30,7 @@ export function buildSharePayload({
   includeScoreDrafts?: boolean;
   playedGames?: PlayedGame[];
   historyEpoch?: number;
+  courtRestrictions?: SharePayload['courtRestrictions'];
 }): SharePayload | null {
   if (!result) return null;
   const pwith = [...playersWithAvailability];
@@ -52,6 +54,7 @@ export function buildSharePayload({
     // Empty arrays clear an existing RTDB child during update(), rather than retaining stale quarantine.
     q: pwith.flatMap((p, index) => p.quarantined ? [index] : []),
     guests,
+    ...(courtRestrictions !== undefined ? { courtRestrictions } : {}),
     cfg: { g: gameMinutes, c: numCourts, ...settings, ...(result.capacityProgressFloorSlot !== undefined ? { capacityProgressFloorSlot: result.capacityProgressFloorSlot } : {}) },
     scores: Object.fromEntries(
       Object.entries(scores)
@@ -75,7 +78,7 @@ export function buildSharePayload({
  * Pure reconstruction only — does not touch Saved Plans, see upsertSavedPlanFromShare.
  */
 export function reconstructScheduleFromSharePayload(
-  data: { p: [string, string][]; q?: number[]; guests?: number[]; cfg?: SharePayload['cfg']; ids?: string[]; active?: number[]; availability?: SharePayload['availability']; runtime?: SharePayload['runtime']; slots: Array<{ s: number; c?: number[][][]; sit?: number[] }>; scores?: SharePayload['scores']; confirmed?: boolean; planId?: string; history?: PlayedGame[]; historyEpoch?: number },
+  data: { p: [string, string][]; q?: number[]; guests?: number[]; courtRestrictions?: SharePayload['courtRestrictions']; cfg?: SharePayload['cfg']; ids?: string[]; active?: number[]; availability?: SharePayload['availability']; runtime?: SharePayload['runtime']; slots: Array<{ s: number; c?: number[][][]; sit?: number[] }>; scores?: SharePayload['scores']; confirmed?: boolean; planId?: string; history?: PlayedGame[]; historyEpoch?: number },
   { currentGameMinutes, currentNumCourts }: { currentGameMinutes: number; currentNumCourts: number }
 ) {
   const { p: sharedPlayers, cfg, slots, scores: sharedScores, confirmed } = data;
@@ -92,6 +95,9 @@ export function reconstructScheduleFromSharePayload(
   const quarantined = new Set(data.q ?? []);
   if (!Array.isArray(data.guests ?? []) || !(data.guests ?? []).every(index => Number.isInteger(index) && index >= 0 && index < n)) throw invalid();
   const guests = new Set(data.guests ?? []);
+  const courtRestrictions = data.courtRestrictions ?? [];
+  if (!Array.isArray(courtRestrictions) || !courtRestrictions.every(pair =>
+    Array.isArray(pair) && pair.length === 2 && pair.every(name => typeof name === 'string' && name.trim()) && pair[0] !== pair[1])) throw invalid();
   const active = new Set(data.active ?? sharedPlayers.map((_, i) => i));
   if (data.active && (!Array.isArray(data.active) || !data.active.every(i => Number.isInteger(i) && i >= 0 && i < n))) throw invalid();
   if (data.ids && (!Array.isArray(data.ids) || data.ids.length !== n || new Set(data.ids).size !== n || data.ids.some(id => typeof id !== 'string' || !id))) throw invalid();
@@ -175,6 +181,7 @@ export function reconstructScheduleFromSharePayload(
     players: decodedPlayers,
     playedGames,
     historyEpoch: data.historyEpoch ?? 0,
+    courtRestrictions,
     waitingClock: { ...(data.runtime?.waitingClock?.trackingStartedAt !== undefined ? { trackingStartedAt: data.runtime.waitingClock.trackingStartedAt } : {}), since: { ...data.runtime?.waitingClock?.since } },
     totalMinutes: cfg?.totalMinutes ?? Math.max(1, ...slots.map(slot => slot.s)) * restoredGameMinutes,
     sessionStart: cfg?.sessionStart ?? '',

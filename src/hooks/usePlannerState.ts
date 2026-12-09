@@ -29,6 +29,7 @@ const STORAGE_KEYS = {
   savedPlans: 'bp-saved-plans',
   preferMixedTeams: 'bp-prefer-mixed-teams',
   preferredPairs: 'bp-preferred-pairs',
+  courtRestrictions: 'bp-court-restrictions',
   isConfirmed: 'bp-is-confirmed',
   loadedPlanId: 'bp-loaded-plan-id',
   activeTab: 'bp-active-tab',
@@ -134,6 +135,7 @@ function createInitialState(): PlannerState {
     isSharedSession,
     preferMixedTeams: loadState(STORAGE_KEYS.preferMixedTeams, false),
     preferredPairs: loadState(STORAGE_KEYS.preferredPairs, []),
+    courtRestrictions: loadState(STORAGE_KEYS.courtRestrictions, []),
     isConfirmed: loadState(STORAGE_KEYS.isConfirmed, false),
     pendingOverwrite: null,
     shareNotice: null,
@@ -209,6 +211,7 @@ export function usePlannerState() {
       savedPlans: state.savedPlans,
       preferMixedTeams: state.preferMixedTeams,
       preferredPairs: state.preferredPairs,
+      courtRestrictions: state.courtRestrictions,
       isConfirmed: state.isConfirmed,
       loadedPlanId: state.loadedPlanId,
     };
@@ -217,7 +220,7 @@ export function usePlannerState() {
     // device's own local copy — don't let it overwrite the personal schedule other tabs/
     // future visits would otherwise load. Settings unrelated to "whose schedule is this"
     // (player bank, saved plans, win/loss) still persist normally.
-    const liveSessionExempt = new Set(['players', 'result', 'scores', 'isConfirmed', 'activeTab', 'courtOverrides', 'liveGames', 'completedGames', 'suspendedPlayerNames', 'totalMinutes', 'gameMinutes', 'numCourts', 'extraCourt', 'staggerMode', 'sessionStart', 'preferMixedTeams', 'preferredPairs', 'playedGames', 'historyEpoch', 'waitingClock']);
+    const liveSessionExempt = new Set(['players', 'result', 'scores', 'isConfirmed', 'activeTab', 'courtOverrides', 'liveGames', 'completedGames', 'suspendedPlayerNames', 'totalMinutes', 'gameMinutes', 'numCourts', 'extraCourt', 'staggerMode', 'sessionStart', 'preferMixedTeams', 'preferredPairs', 'courtRestrictions', 'playedGames', 'historyEpoch', 'waitingClock']);
 
     for (const [key, storageKey] of Object.entries(STORAGE_KEYS)) {
       const openingShare = new URLSearchParams(window.location.search).has('share') || window.location.hash.startsWith('#share=');
@@ -251,6 +254,7 @@ export function usePlannerState() {
     state.savedPlans,
     state.preferMixedTeams,
     state.preferredPairs,
+    state.courtRestrictions,
     state.isConfirmed,
     state.loadedPlanId,
     state.isSharedSession,

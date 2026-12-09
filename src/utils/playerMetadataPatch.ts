@@ -3,7 +3,7 @@ import { patchPlayerMetadata, sameSavedPlayer } from './playerIdentity';
 
 type MetadataState = Pick<PlannerState,
   'result' | 'scores' | 'liveGames' | 'completedGames' | 'suspendedPlayerNames' |
-  'preferredPairs' | 'editLayout' | 'playerHistory'>;
+  'preferredPairs' | 'courtRestrictions' | 'editLayout' | 'playerHistory'>;
 
 /** Compatibility key for existing name-keyed win/loss records. */
 export function playerStatsKey(player: Pick<Player, 'name' | 'statsKey'>): string {
@@ -35,6 +35,7 @@ export function playerMetadataPatch(state: MetadataState, before: Player, after:
     liveGames: refs(state.liveGames), completedGames: refs(state.completedGames),
     suspendedPlayerNames: state.suspendedPlayerNames.map(rename),
     preferredPairs: state.preferredPairs.map(pair => pair.map(rename) as typeof pair),
+    courtRestrictions: state.courtRestrictions?.map(pair => pair.map(rename) as typeof pair) ?? [],
     editLayout: state.editLayout ? {
       ...state.editLayout, courts: state.editLayout.courts.map(court => court.map(rename)),
       sitting: state.editLayout.sitting.map(rename),

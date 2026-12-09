@@ -61,8 +61,40 @@ export interface ScheduleOptions {
   /** One-based logical slots whose full budget was consumed by retained history. */
   consumedSlots?: number[];
   preferMixedTeams?: boolean; // pack 2F+2M on one court rather than spreading 1F per court
+  courtRestrictions?: Array<[number, number]>;
   preferredPairs?: Array<[number, number]>; // soft teammate preferences, expressed as player indices
   qualityWeights?: Partial<QualityWeights>;
+}
+
+/** Repair an invalid grouping, preferring existing selections and always returning valid courts. */
+function repairCourtGroups(
+  groups: number[][],
+  reserves: number[],
+  restrictions: Array<[number, number]>,
+) {
+  const allowed = (group: number[]) => !restrictions.some(([a, b]) => group.includes(a) && group.includes(b));
+  if (groups.every(allowed)) return groups;
+
+  const candidates = [...new Set([...groups.flat(), ...reserves])];
+  let best = groups.filter(allowed);
+  let attempts = 16000;
+  const search = (pool: number[], courts: number[][], group: number[], start: number): void => {
+    if (best.length === groups.length || --attempts < 0) return;
+    if (group.length === 4) {
+      const next = [...courts, group];
+      if (next.length > best.length) best = next;
+      search(pool.filter(player => !group.includes(player)), next, [], 0);
+      return;
+    }
+    if (courts.length + Math.floor(pool.length / 4) <= best.length) return;
+    for (let i = start; i <= pool.length - (4 - group.length) && attempts > 0 && best.length < groups.length; i++) {
+      const next = [...group, pool[i]!];
+      if (allowed(next)) search(pool, courts, next, i + 1);
+      else if (--attempts < 0) return;
+    }
+  };
+  search(candidates, [], [], 0);
+  return best;
 }
 
 export function* generateScheduleGen(
@@ -208,7 +240,7 @@ export function* generateScheduleGen(
         }
       }
 
-      const courtsToBuild = [...courtsForced];
+      let courtsToBuild = [...courtsForced];
       const remF = shuffle(selectedAdditional.filter(i => players[i]!.gender === 'F'), rng);
       const remM = shuffle(selectedAdditional.filter(i => players[i]!.gender === 'M'), rng);
       while (remF.length + remM.length >= 4) {
@@ -221,6 +253,10 @@ export function* generateScheduleGen(
           const f = remF.splice(0, Math.min(4, remF.length));
           courtsToBuild.push([...f, ...remM.splice(0, 4 - f.length)]);
         }
+      }
+      if (options.courtRestrictions?.length) {
+        const additional = repairCourtGroups(courtsToBuild.slice(courtsForced.length), available.filter(player => !forcedSet.has(player)), options.courtRestrictions);
+        courtsToBuild = [...courtsForced, ...additional];
       }
       const courts: Court[] = [];
       for (let c = 0; c < courtsToBuild.length; c++) {
@@ -649,6 +685,14 @@ export function* generateScheduleGen(
         [courtGroups[a]![ai], courtGroups[b]![bi]] = [courtGroups[b]![bi]!, courtGroups[a]![ai]!];
       }
     }
+    if (options.courtRestrictions?.length) {
+      const reserves = [...remaining, ...available].filter(player => available.includes(player));
+      const validGroups = repairCourtGroups(courtGroups, reserves, options.courtRestrictions);
+      if (validGroups !== courtGroups) {
+        courtGroups.splice(0, courtGroups.length, ...validGroups);
+        selected = courtGroups.flat();
+      }
+    }
     repeatedCourts.length = 0;
     courtGroups.forEach((group, index) => {
       if (courtGroupHistory.has(groupKey(group))) repeatedCourts.push(index);
@@ -657,7 +701,7 @@ export function* generateScheduleGen(
 
     const courts: Court[] = [];
 
-    for (let c = 0; c < actualCourts; c++) {
+    for (let c = 0; c < courtGroups.length; c++) {
       const courtPlayers = courtGroups[c]!;
 
       const pairings: [[number, number], [number, number]][] = [

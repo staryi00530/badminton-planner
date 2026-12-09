@@ -137,6 +137,7 @@ export function useScheduleActions({
     patchState({ isGenerating: true, genSlot: 0, sessionChangeNotice: null });
     let lastValue: GeneratorYield | null = null;
     let gen: ReturnType<typeof generateScheduleGen>;
+    let hasCourtRestrictions = false;
     const fail = (error: unknown) => {
       const failedSlot = (lastValue?.schedule.length ?? 0) + 1;
       liveQueueDebug('generate:failed', { ...generationIntent, historyEpochAfter: historyEpoch, courtOverridesAfter: { ...courtOverrides }, historyResetApplied: false, failedSlot, totalSlots, playerCount: players.length,
@@ -173,6 +174,8 @@ export function useScheduleActions({
             liveGames: initialLiveGames, completedGames: [], scores: {}, courtOverrides: nextCourtOverrides, suspendedPlayerNames: [],
             fromSlot: firstIndex + 1, fromSlotCourts: 0, activeTab: newResult ? 'live' : 'setup', scheduleDirty: false, isGenerating: false,
             copied: false, isConfirmed: false, loadedPlanId: null,
+            ...(hasCourtRestrictions && !newResult?.schedule.some(slot => slot.courts.length > 0)
+              ? { sessionChangeNotice: 'No playable lineup found. Review player availability and court restrictions.' } : {}),
           });
         }
         else requestAnimationFrame(step);
@@ -181,6 +184,7 @@ export function useScheduleActions({
     try {
       const playersWithSkill = getPlayersWithAvailability().map(p => ({ ...p, skill: computeSkill(p.name, p.level) }));
       const options = { ...getScheduleOptions(playersWithSkill), consumedSlots: courtsPerSlot.flatMap((count, i) => count === 0 ? [i + 1] : []) };
+      hasCourtRestrictions = Boolean(options.courtRestrictions?.length);
       const snapshot = historyScheduleState(retained, playersWithSkill);
       const prefix: SlotResult[] = Array.from({ length: firstIndex }, (_, index) => ({ slot: index + 1, courts: [], sitting: [], repeatedCourts: [],
         playerState: playersWithSkill.map((p, i) => ({ name: p.name, gender: p.gender, total: snapshot.gamesPlayed[i] ?? 0,

@@ -820,6 +820,33 @@ describe('BadmintonPlanner live game flow', () => {
     } finally {clock.mockRestore();}
   });
 
+  it('lets only an admin manage court restrictions and blocks an already queued matchup', async () => {
+    const user = userEvent.setup();
+    window.ADMIN_PIN = '1234';
+    const { unmount } = render(<BadmintonPlanner />);
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
+    expect(screen.queryByRole('heading', { name: 'Court restrictions' })).not.toBeInTheDocument();
+    await user.click(screen.getByTitle('Click to unlock score entry'));
+    await user.type(screen.getByPlaceholderText('PIN'), '1234');
+    await user.click(screen.getByRole('button', { name: 'Unlock' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Restricted player 1' }), 'P1');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Restricted player 2' }), 'P2');
+    await user.click(screen.getByRole('button', { name: 'Add restriction' }));
+    expect(JSON.parse(localStorage.getItem('bp-court-restrictions')!)).toEqual([['P1', 'P2']]);
+
+    await user.click(screen.getByRole('button', { name: 'Live session' }));
+    const court = screen.getByRole('region', { name: /^Court 1$/ });
+    expect(within(court).getByRole('button', { name: /^Waiting$/ })).toBeDisabled();
+    expect(within(court).getByText(/Court restriction\. Edit the lineup/)).toBeInTheDocument();
+
+    unmount();
+    render(<BadmintonPlanner />);
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
+    expect(screen.getByRole('button', { name: 'Remove restriction for P1 and P2' })).toBeVisible();
+    await user.click(screen.getByTitle('Click to lock score entry'));
+    expect(screen.queryByRole('button', { name: 'Remove restriction for P1 and P2' })).not.toBeInTheDocument();
+  });
+
   it('shows level controls on admin unlock and refresh, and hides them on lock', async () => {
     window.ADMIN_PIN='1234';
     const {unmount}=render(<BadmintonPlanner/>);

@@ -1,5 +1,6 @@
 import { reconcileWaitingClock, waitingPlayerStatuses, validWaitingClock } from './waitingClock';
 import type { SharePayload } from '../types';
+import { findCourtRestriction } from './courtRestrictions';
 import type { GameRef } from './liveQueue';
 import { computeCourtsPerSlot } from './courtsPerSlot';
 import { reconstructScheduleFromSharePayload } from './sharePayload';
@@ -25,6 +26,14 @@ export function sharedGameId(data: SharePayload, slot: number, court: number): s
 export function commitSharedSnapshot(current: SharePayload | null, expectedRevision: number, next: SharePayload): SharePayload | null {
   if (!current || (current.revision ?? 0) !== expectedRevision) return null;
   const decoded = reconstructScheduleFromSharePayload(current, { currentGameMinutes: 15, currentNumCourts: 1 });
+  if (next.courtRestrictions === undefined && current.courtRestrictions?.length) {
+    next = { ...next, courtRestrictions: current.courtRestrictions };
+  }
+  if (next.runtime?.live?.some(game => {
+    if (!findCourtRestriction(indices(next, game).map(i => next.p[i]?.[0] ?? ''), next.courtRestrictions)) return false;
+    return !current.runtime?.live?.some(active => same(active, game) &&
+      sharedGameId(current, active.slot, active.court) === sharedGameId(next, game.slot, game.court));
+  })) return null;
   const epoch = current.historyEpoch ?? 0, nextEpoch = next.historyEpoch ?? epoch;
   const newPlan = (next.planId ?? 'legacy') !== (current.planId ?? 'legacy');
   const incoming = next.history ? publicPlayedGames(next.history) : [];
@@ -86,9 +95,10 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
   const boundary = Math.min(totalSlots, Math.max(1, data.cfg?.capacityProgressFloorSlot ?? 1, ...live.map(g => g.slot + 1), ...completed.map(g => g.slot + 1)));
   const capacity = computeCourtsPerSlot({ totalSlots, gameMinutes: data.cfg?.g ?? 15, numCourts: data.cfg?.c ?? 1,
     extraCourt: data.cfg?.extraCourt ?? { enabled: false, startMin: 0, durationMin: 0 }, courtOverrides: data.cfg?.courtOverrides })[boundary - 1] ?? 1;
+  const allowedCourt = (game: GameRef) => !findCourtRestriction(indices(data, game).map(i => data.p[i]?.[0] ?? ''), decoded.courtRestrictions);
   const available = (game: GameRef) => {
     const roster = indices(data, game);
-    return roster.length === 4 && new Set(roster).size === 4 && roster.every(i =>
+    return roster.length === 4 && new Set(roster).size === 4 && allowedCourt(game) && roster.every(i =>
       i >= 0 && i < data.p.length && !data.q?.includes(i)
       && !data.runtime?.suspended?.includes(data.p[i]![0])
       && (!data.availability?.[i] || (game.slot - 1 >= data.availability[i]!.from && game.slot - 1 <= data.availability[i]!.to)));
@@ -105,7 +115,7 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
     if (promoted.length && !action.confirmDependents) return null;
     if (!completed.some(game => same(game, prior.game)) || promoted.some(game => !live.some(item => same(item, game)) || game.id !== sharedGameId(data, game.slot, game.court))) return null;
     const remaining = live.filter(game => !promoted.some(item => same(item, game)));
-    if (remaining.length >= capacity || hasConflict(prior.game, remaining)) return null;
+    if (remaining.length >= capacity || !allowedCourt(prior.game) || hasConflict(prior.game, remaining)) return null;
     const used = new Set(remaining.map(g => g.displayCourt ?? g.court));
     const originalLane = prior.game.displayCourt ?? prior.game.court;
     const lane = originalLane < capacity && !used.has(originalLane) ? originalLane : Array.from({ length: capacity }, (_, i) => i).find(i => !used.has(i));

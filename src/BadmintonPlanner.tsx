@@ -1,3 +1,5 @@
+import CourtRestrictionsPanel from './components/CourtRestrictionsPanel';
+import { editsViolateCourtRestriction } from './utils/courtRestrictions';
 import LevelsTab from './components/LevelsTab';
 import { plannerStorageKey } from './utils/plannerStorage';
 import OrganizerHandoff, { type TransferTarget } from './components/OrganizerHandoff';
@@ -11,7 +13,7 @@ import { sharedGameId } from './utils/sharedSession';
 import { playerViewUrl } from './utils/playerView';
 import { newLiveEditConflicts } from './utils/liveEditValidation';
 import { type QualityWeights } from './utils/gameQuality';
-import { normalizePlayerIdentities, sameSavedPlayer } from './utils/playerIdentity';
+import { normalizePlayerIdentities, sameSavedPlayer, uniqueRosterPlayers } from './utils/playerIdentity';
 import { playerMetadataPatch } from './utils/playerMetadataPatch';
 import type { Player, PlayerInGame } from './algorithm/types';
 import { extractState, generateSchedule, normalizeUnstartedMixedCourts, recomputeStats } from './algorithm/scheduler';
@@ -168,6 +170,7 @@ function BadmintonPlanner() {
     isSharedSession,
     preferMixedTeams,
     preferredPairs,
+    courtRestrictions,
     isConfirmed,
     pendingOverwrite,
     loadedPlanId,
@@ -303,24 +306,26 @@ function BadmintonPlanner() {
   const getPlayersWithAvailability = useCallback(() => applyAvailability(players), [applyAvailability, players]);
   const getScheduleOptions = useCallback((schedulePlayers: Player[]) => {
     const indexByName = new Map(schedulePlayers.map((player, index) => [player.name, index]));
+    const indexPairs = (pairs: Array<[string, string]>) => pairs.flatMap(([first, second]) => {
+      const firstIndex = indexByName.get(first);
+      const secondIndex = indexByName.get(second);
+      return firstIndex != null && secondIndex != null ? [[firstIndex, secondIndex] as [number, number]] : [];
+    });
     return {
       preferMixedTeams,
       qualityWeights,
-      preferredPairs: preferredPairs.flatMap(([first, second]) => {
-        const firstIndex = indexByName.get(first);
-        const secondIndex = indexByName.get(second);
-        return firstIndex != null && secondIndex != null ? [[firstIndex, secondIndex] as [number, number]] : [];
-      }),
+      preferredPairs: indexPairs(preferredPairs),
+      courtRestrictions: indexPairs(courtRestrictions),
     };
-  }, [preferMixedTeams, preferredPairs, qualityWeights]);
+  }, [preferMixedTeams, preferredPairs, courtRestrictions, qualityWeights]);
 
   const buildSharePayload = useCallback(
     () => buildSharePayloadUtil({ result: result ?? (isSharedSession ? { schedule: [] } : null), playersWithAvailability: getPlayersWithAvailability(), gameMinutes, numCourts, scores, isConfirmed,
       settings: { totalMinutes, sessionStart, staggerMode, extraCourt, courtOverrides },
       runtime: { live: liveGames, completed: completedGames, suspended: suspendedPlayerNames, waitingClock },
-      playedGames, historyEpoch, includeScoreDrafts: true,
+      playedGames, historyEpoch, courtRestrictions, includeScoreDrafts: true,
     }),
-    [gameMinutes, getPlayersWithAvailability, isConfirmed, isSharedSession, numCourts, result, scores, totalMinutes, sessionStart, staggerMode, extraCourt, courtOverrides, liveGames, completedGames, suspendedPlayerNames, playedGames, historyEpoch, waitingClock]
+    [gameMinutes, getPlayersWithAvailability, isConfirmed, isSharedSession, numCourts, result, scores, totalMinutes, sessionStart, staggerMode, extraCourt, courtOverrides, liveGames, completedGames, suspendedPlayerNames, playedGames, historyEpoch, waitingClock, courtRestrictions]
   );
 
   const parseScheduleText = useCallback((text: string) => parseScheduleTextUtil(text, players), [players]);
@@ -408,6 +413,7 @@ function BadmintonPlanner() {
     totalSlots,
     scores,
     courtOverrides,
+    courtRestrictions,
     isConfirmed,
     getCourtsPerSlot,
     regenerate: ({ targetFromSlot, overridePlayers, blockedForFirstSlot, overrideWinLoss, overrideScores, baseResult, forcedFirstSlot, courtOverrides: overrides, actualGames }) => doRegen(targetFromSlot, overridePlayers ?? null, blockedForFirstSlot ?? new Set(), overrideWinLoss ?? null, overrideScores ?? null, baseResult, forcedFirstSlot ?? null, overrides, actualGames),
@@ -502,6 +508,12 @@ function BadmintonPlanner() {
 
   const applySlotEdit = useCallback(() => {
     if (!editingSlot || !result || !editLayout) return;
+    const originalCourts = result.schedule.find(slot => slot.slot === editingSlot)?.courts ?? [];
+    const lockedCourts = new Set([...liveGames, ...completedGames].filter(game => game.slot === editingSlot).map(game => game.court));
+    if (editsViolateCourtRestriction(editLayout.courts, originalCourts, lockedCourts, courtRestrictions)) {
+      patchState({ sessionChangeNotice: 'This lineup puts two restricted players on the same court. Choose a different lineup.' });
+      return;
+    }
     const conflicts = newLiveEditConflicts(result, liveGames, editingSlot, editLayout.courts, players);
     if (conflicts.length) {
       liveQueueDebug('edit:blocked', { reason: 'player-busy-on-other-live-court', action: 'apply-and-regenerate', editingSlot, conflicts });
@@ -586,10 +598,16 @@ function BadmintonPlanner() {
       },
       { targetLiveCount: liveGames.length, overrideResult: newResult },
     );
-  }, [applyLiveGamesUpdate, completedGames, computeSkill, editLayout, editingSlot, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, liveGames, players, result, scores, totalSlots, playedGames]);
+  }, [applyLiveGamesUpdate, completedGames, computeSkill, courtRestrictions, editLayout, editingSlot, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, liveGames, players, result, scores, totalSlots, playedGames]);
 
   const applySlotEditOnly = useCallback(() => {
     if (!editingSlot || !result || !editLayout) return;
+    const originalCourts = result.schedule.find(slot => slot.slot === editingSlot)?.courts ?? [];
+    const lockedCourts = new Set([...liveGames, ...completedGames].filter(game => game.slot === editingSlot).map(game => game.court));
+    if (editsViolateCourtRestriction(editLayout.courts, originalCourts, lockedCourts, courtRestrictions)) {
+      patchState({ sessionChangeNotice: 'This lineup puts two restricted players on the same court. Choose a different lineup.' });
+      return;
+    }
     const conflicts = newLiveEditConflicts(result, liveGames, editingSlot, editLayout.courts, players);
     if (conflicts.length) {
       liveQueueDebug('edit:blocked', { reason: 'player-busy-on-other-live-court', action: 'this-game-only', editingSlot, conflicts });
@@ -646,7 +664,7 @@ function BadmintonPlanner() {
       },
       { targetLiveCount: liveGames.length, overrideResult: newResult, regenerate: false },
     );
-  }, [applyLiveGamesUpdate, completedGames, editingSlot, editLayout, liveGames, players, result]);
+  }, [applyLiveGamesUpdate, completedGames, courtRestrictions, editingSlot, editLayout, liveGames, players, result]);
 
   const updateScore = useCallback((slot: number, courtIdx: number, aVal: string, bVal: string, teamA: string[], teamB: string[]) => {
     if (isGenerating) return;
@@ -918,6 +936,7 @@ function BadmintonPlanner() {
       numCourts: decoded.numCourts,
       result: decoded.result.schedule.length ? decoded.result as PlannerResult : null,
       courtOverrides: decoded.courtOverrides,
+      courtRestrictions: decoded.courtRestrictions,
       fromSlot: 1,
       fromSlotCourts: 0,
       ...(firstLoad || !decoded.result.schedule.length ? { activeTab: decoded.result.schedule.length ? 'live' as const : 'setup' as const } : {}),
@@ -936,7 +955,7 @@ function BadmintonPlanner() {
       ...(sourceShareId ? { shareId: sourceShareId, shareNotice: null } : {}),
     });
     return buildSharePayloadUtil({ result: decoded.result as PlannerResult, playersWithAvailability: nextPlayers, gameMinutes: decoded.gameMinutes, numCourts: decoded.numCourts,
-      scores: decoded.scores, isConfirmed: decoded.isConfirmed, playedGames: decoded.playedGames, historyEpoch: decoded.historyEpoch,
+      scores: decoded.scores, isConfirmed: decoded.isConfirmed, playedGames: decoded.playedGames, historyEpoch: decoded.historyEpoch, courtRestrictions: decoded.courtRestrictions,
       settings: { totalMinutes: decoded.totalMinutes, sessionStart: decoded.sessionStart, staggerMode: decoded.staggerMode, extraCourt: decoded.extraCourt, courtOverrides: decoded.courtOverrides },
       runtime: { live: decoded.liveGames, completed: decoded.completedGames, suspended: decoded.suspendedPlayerNames, waitingClock: nextWaitingClock },
       includeScoreDrafts: true,
@@ -1102,6 +1121,7 @@ function BadmintonPlanner() {
     staggerMode={staggerMode}
     onStartSessionTimers={startSessionTimers}
     sessionTimersDisabled={isGenerating || Boolean(sharedTarget && sharedSync.status !== 'saved')}
+    courtRestrictions={courtRestrictions}
     preferredQualityPairs={preferredPairs}
     qualityWeights={qualityWeights}
     onQualityWeightsChange={setQualityWeights}
@@ -1267,6 +1287,15 @@ function BadmintonPlanner() {
           preferredPairs={preferredPairs}
           patchState={patchState}
         />
+
+        {selectedTab === 'setup' && isAdmin && !isGenerating && (
+          <CourtRestrictionsPanel players={uniqueRosterPlayers([...players, ...playerHistory])} rules={courtRestrictions}
+            onChange={rules => patchState({
+              courtRestrictions: rules, undoSnapshot: null, queuePromotionPrompt: null,
+              ...(result ? { scheduleDirty: true, sessionChangeNotice: 'Court restrictions updated. Regenerate upcoming games to rebuild affected lineups.' } : {}),
+            })}
+          />
+        )}
 
         <PlayerList
           visible={selectedTab === 'setup'}
