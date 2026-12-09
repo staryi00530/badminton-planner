@@ -927,8 +927,11 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.getByText('Player levels copied.')).toHaveAttribute('role', 'status');
     await user.click(screen.getByRole('button', { name: 'Copy names and levels' }));
     const plainText = await navigator.clipboard.readText();
-    expect(plainText.split('\n').slice(0, 2)).toEqual(['P1 — Level 5', 'Bank only — Level 4']);
-    expect(plainText.split('\n').every(line => /^.+ — Level [1-5]$/.test(line))).toBe(true);
+    expect(plainText.split('\n')).toEqual([
+      'Group 5 (P1)',
+      'Group 4 (Bank only)',
+      expect.stringMatching(/^Group 3 \(P10, P11, P12, .*\)$/),
+    ]);
     expect(JSON.parse(localStorage.getItem('bp-player-history')!)).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'P1', level: 5 }),
       expect.objectContaining({ name: 'Bank only', level: 4 }),

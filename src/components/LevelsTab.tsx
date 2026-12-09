@@ -28,6 +28,12 @@ function levelsCsvUrl(players: SavedRosterPlayer[]) {
   return `data:text/csv;charset=utf-8,${encodeURIComponent(`\uFEFF${csv}\r\n`)}`;
 }
 
+function groupByLevel(players: SavedRosterPlayer[]) {
+  return ([5, 4, 3, 2, 1] as const)
+    .map(level => ({ level, group: players.filter(player => (player.level ?? 3) === level) }))
+    .filter(({ group }) => group.length > 0);
+}
+
 const exportControlStyle: CSSProperties = {
   display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '8px 12px',
   color: C.accent, background: C.card, border: `1px solid ${C.border}`, borderRadius: 6,
@@ -56,9 +62,8 @@ export default function LevelsTab({ players, playerHistory, onChange, onCopy }: 
     setCopyFeedback(onCopy(text) ? { copied: true } : { copied: false, text });
   };
 
-  const copyNamesAndLevels = () => copyLevels([...savedPlayers]
-    .sort((a, b) => (b.level ?? 3) - (a.level ?? 3))
-    .map(player => `${player.name} — Level ${player.level ?? 3}`)
+  const copyNamesAndLevels = () => copyLevels(groupByLevel(savedPlayers)
+    .map(({ level, group }) => `Group ${level} (${group.map(player => player.name).join(', ')})`)
     .join('\n'));
 
   const copyLevelsJson = () => copyLevels(JSON.stringify(savedPlayers.map(({ name, gender, level, aliases }) => ({
@@ -89,9 +94,7 @@ export default function LevelsTab({ players, playerHistory, onChange, onCopy }: 
         onFocus={event => event.currentTarget.select()} rows={6}
         style={{ display: 'block', width: '100%', background: C.card, color: C.text, marginBottom: 12 }} />}
       {matches.length === 0 && <p role="status" style={{ color: C.textDim }}>{savedPlayers.length ? 'No matching players.' : 'No saved players yet.'}</p>}
-      {([5, 4, 3, 2, 1] as const).map(level => {
-        const group = matches.filter(player => (player.level ?? 3) === level);
-        if (group.length === 0) return null;
+      {groupByLevel(matches).map(({ level, group }) => {
         const headingId = `player-level-${level}`;
 
         return (
