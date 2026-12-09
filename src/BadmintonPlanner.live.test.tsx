@@ -837,6 +837,24 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.queryByRole('button', { name: 'Reshuffle onwards from slot 1' })).not.toBeInTheDocument();
   });
 
+  it('reshuffles from Court 2 while preserving Court 1 in the same slot', async () => {
+    const user = userEvent.setup();
+    const score = { a: '7', b: '5', applied: false, teamA: ['P1', 'P2'], teamB: ['P3', 'P4'] };
+    localStorage.setItem('bp-scores', JSON.stringify({ s1c0: score }));
+    render(<BadmintonPlanner />);
+    const current = sectionFor('Current game');
+    await user.click(within(current).getAllByRole('button', { name: 'Start game' })[0]!);
+    const before = JSON.parse(localStorage.getItem('bp-result')!);
+    const live = JSON.parse(localStorage.getItem('bp-live-games')!);
+    await user.click(screen.getByRole('button', { name: 'Reshuffle onwards from court 2 in slot 1' }));
+    expect(screen.getByRole('status', { name: 'Session change' })).toHaveTextContent(/from Court 2 in slot 1/);
+    const after = JSON.parse(localStorage.getItem('bp-result')!);
+    expect(after.schedule[0].courts[0]).toEqual(before.schedule[0].courts[0]);
+    expect(after.schedule[0].courts).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem('bp-live-games')!)).toEqual(live);
+    expect(JSON.parse(localStorage.getItem('bp-scores')!).s1c0).toEqual(score);
+  });
+
   it('lets only an admin manage court restrictions and blocks an already queued matchup', async () => {
     const user = userEvent.setup();
     window.ADMIN_PIN = '1234';

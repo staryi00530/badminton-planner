@@ -389,6 +389,7 @@ function BadmintonPlanner() {
     cancelSessionChange,
     resetSessionChanges,
     regenerateUpcoming,
+    reshuffleFromCourt,
     queueAdjustment,
     queuePromotionPrompt,
     resolveQueuePromotion,
@@ -1113,7 +1114,7 @@ function BadmintonPlanner() {
     playedGames={playedGames} completedGames={completedGames}
     onToggleLive={toggleSessionGame}
     onAdjustCourts={adjustCourtsAtSlot}
-    onReshuffleFromSlot={isGenerating || (sharedTarget && !isAdmin) ? undefined : slot => regenerateUpcoming(slot, 0)}
+    onReshuffleFromCourt={isGenerating || (sharedTarget && !isAdmin) ? undefined : reshuffleFromCourt}
     blockedPlayerNames={blockedPlayerNames}
     fromSlot={changeSlot}
     liveCapacity={liveCapacity}

@@ -141,6 +141,67 @@ function retryLowQualityCourts(
   }
 }
 
+function courtLevelSpan(group: number[], players: Player[]) {
+  const levels = group.map(index => players[index]!.level ?? 3);
+  return Math.max(...levels) - Math.min(...levels);
+}
+
+/** Search for tighter courts within the selected roster and ready-court budget. */
+function packAdjacentLevels(
+  groups: number[][],
+  players: Player[],
+  consecutivePlayed: number[],
+  restrictions: Array<[number, number]>,
+  courtGroupHistory: Set<string>,
+) {
+  const cost = (court: number[]) => Math.max(0, courtLevelSpan(court, players) - 1) ** 2;
+  const ready = (court: number[]) => Number(court.every(index => consecutivePlayed[index] === 0));
+  const mixed = (court: number[]) => court.filter(index => players[index]!.gender === 'F').length;
+  const minimumReady = groups.reduce((total, court) => total + ready(court), 0);
+  const maxOdd = groups.reduce((total, court) => total + mixed(court) % 2, 0);
+  const startingCost = groups.reduce((total, court) => total + cost(court), 0);
+  if (groups.length < 2 || groups.length > 5 || startingCost === 0) return groups;
+
+  const selected = groups.flat().sort((a, b) => (players[a]!.level ?? 3) - (players[b]!.level ?? 3));
+  type Candidate = { court: number[]; mask: number; cost: number; ready: number; odd: number; mixed: number; repeat: number };
+  const candidates: Candidate[][] = selected.map(() => []);
+  for (let a = 0; a < selected.length - 3; a++) for (let b = a + 1; b < selected.length - 2; b++) {
+    for (let c = b + 1; c < selected.length - 1; c++) for (let d = c + 1; d < selected.length; d++) {
+      const court = [selected[a]!, selected[b]!, selected[c]!, selected[d]!];
+      if (restrictions.some(([x, y]) => court.includes(x) && court.includes(y))) continue;
+      const women = mixed(court);
+      const odd = women % 2;
+      if (odd > maxOdd) continue;
+      candidates[a]!.push({
+        court, mask: (1 << a) | (1 << b) | (1 << c) | (1 << d),
+        cost: cost(court), ready: ready(court), odd, mixed: Number(women === 2), repeat: Number(courtGroupHistory.has(groupKey(court))),
+      });
+    }
+  }
+  for (const choices of candidates) choices.sort((a, b) => a.cost - b.cost || b.ready - a.ready || a.repeat - b.repeat || b.mixed - a.mixed);
+
+  let best = groups;
+  let bestCost = startingCost;
+  let budget = 16_000;
+  const search = (unused: number, chosen: number[][], penalty: number, readyCourts: number, oddCourts: number) => {
+    if (penalty >= bestCost || readyCourts + groups.length - chosen.length < minimumReady) return;
+    if (!unused) {
+      best = chosen;
+      bestCost = penalty;
+      return;
+    }
+    const first = 31 - Math.clz32(unused & -unused);
+    for (const candidate of candidates[first]!) {
+      if (--budget < 0 || bestCost === 0) return;
+      if ((candidate.mask & unused) !== candidate.mask || oddCourts + candidate.odd > maxOdd) continue;
+      search(unused ^ candidate.mask, [...chosen, candidate.court], penalty + candidate.cost,
+        readyCourts + candidate.ready, oddCourts + candidate.odd);
+    }
+  };
+  search((1 << selected.length) - 1, [], 0, 0, 0);
+  return best === groups ? groups : best.sort((a, b) => ready(b) - ready(a));
+}
+
 export function* generateScheduleGen(
   players: Player[],
   totalSlots: number,
@@ -300,6 +361,10 @@ export function* generateScheduleGen(
       }
       if (options.courtRestrictions?.length) {
         const additional = repairCourtGroups(courtsToBuild.slice(courtsForced.length), available.filter(player => !forcedSet.has(player)), options.courtRestrictions);
+        courtsToBuild = [...courtsForced, ...additional];
+      }
+      if (targetCourts >= 4) {
+        const additional = packAdjacentLevels(courtsToBuild.slice(courtsForced.length), players, consecutivePlayed, options.courtRestrictions ?? [], courtGroupHistory);
         courtsToBuild = [...courtsForced, ...additional];
       }
       const courts: Court[] = [];
@@ -737,6 +802,10 @@ export function* generateScheduleGen(
         selected = courtGroups.flat();
       }
     }
+    if (!isForcedSlot && courtsThisSlot >= 4) {
+      const groupedByLevel = packAdjacentLevels(courtGroups, players, consecutivePlayed, options.courtRestrictions ?? [], courtGroupHistory);
+      if (groupedByLevel !== courtGroups) courtGroups.splice(0, courtGroups.length, ...groupedByLevel);
+    }
     type Team = [number, number];
     type Pairing = [Team, Team];
     const genderType = (team: Team) => {
@@ -772,6 +841,7 @@ export function* generateScheduleGen(
           (!fromRest || (gamesPlayed[first] === gamesPlayed[second] && consecutivePlayed[first] === consecutivePlayed[second]
             && consecutiveRested[first] === consecutiveRested[second])),
         (before, after) => (!courtGroupHistory.has(groupKey(after)) || courtGroupHistory.has(groupKey(before))) &&
+          (courtsThisSlot < 4 || courtLevelSpan(after, players) <= Math.max(1, courtLevelSpan(before, players))) &&
           !(options.courtRestrictions ?? []).some(([a, b]) => after.includes(a) && after.includes(b)),
       );
       selected = courtGroups.flat();

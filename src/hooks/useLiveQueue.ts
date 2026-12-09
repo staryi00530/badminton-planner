@@ -17,7 +17,7 @@ import {
   normalizeGameRefs,
 } from '../utils/liveQueue';
 import type { GameRef } from '../utils/liveQueue';
-import { getFutureChangeBoundary, getQueuePromotionDecision, reconcileFutureSessionChange, reconcileLiveQueue } from '../utils/liveQueueTransition';
+import { canReshuffleFromCourt, getFutureChangeBoundary, getQueuePromotionDecision, reconcileFutureSessionChange, reconcileLiveQueue } from '../utils/liveQueueTransition';
 import type { RegenerateArgs, RegeneratedPlan } from '../utils/liveQueueTransition';
 
 interface LiveQueueOptions extends QueueRuntimeState {
@@ -725,13 +725,15 @@ export function useLiveQueue({
 
   const applySessionChange = useCallback((change: NonNullable<typeof pendingSessionChange>) => {
     if (!result) return;
-    const boundarySlot = Math.max(change.boundarySlot, getFutureChangeBoundary(liveGames, completedGames), result?.capacityProgressFloorSlot ?? 1);
+    const boundarySlot = change.boundaryCourt === undefined
+      ? Math.max(change.boundarySlot, getFutureChangeBoundary(liveGames, completedGames), result.capacityProgressFloorSlot ?? 1)
+      : change.boundarySlot;
     if (boundarySlot > totalSlots) {
       setSessionChangeNotice('No upcoming slot can be changed. Current and completed games are unchanged.');
       return;
     }
     const patch = reconcileFutureSessionChange({
-      result, totalSlots, boundarySlot, targetCapacity: change.targetCapacity,
+      result, totalSlots, boundarySlot, boundaryCourt: change.boundaryCourt, players, targetCapacity: change.targetCapacity,
       overridePlayers: change.overridePlayers, courtOverrides: change.courtOverrides,
       liveGames, completedGames, scores, regenerate,
     });
@@ -743,8 +745,9 @@ export function useLiveQueue({
     patchState(patch);
     if (isConfirmed && change.archiveOnConfirm) onConfirmedScheduleChange?.(result);
     setQueueAdjustment(null);
-    setSessionChangeNotice(`${change.description} from slot ${boundarySlot}. ${change.targetCapacity} court${change.targetCapacity === 1 ? '' : 's'} planned; ${liveGames.length} currently active. Current and completed games are unchanged.`);
-  }, [completedGames, isConfirmed, liveGames, onConfirmedScheduleChange, patchState, regenerate, result, scores, totalSlots, recordUndo]);
+    const start = change.boundaryCourt ? `Court ${change.boundaryCourt + 1} in slot ${boundarySlot}` : `slot ${boundarySlot}`;
+    setSessionChangeNotice(`${change.description} from ${start}. ${change.targetCapacity} court${change.targetCapacity === 1 ? '' : 's'} planned; ${liveGames.length} currently active. Current and completed games are unchanged.`);
+  }, [completedGames, isConfirmed, liveGames, onConfirmedScheduleChange, patchState, players, regenerate, result, scores, totalSlots, recordUndo]);
 
   const requestSessionChange = useCallback((change: NonNullable<typeof pendingSessionChange>) => {
     if (change.boundarySlot > totalSlots) {
@@ -770,6 +773,14 @@ export function useLiveQueue({
       archiveOnConfirm: true,
     });
   }, [changeSlot, courtOverrides, getCourtsPerSlot, liveCapacity, requestSessionChange, result]);
+
+  const reshuffleFromCourt = useCallback((slot: number, court: number) => {
+    if (!result || !canReshuffleFromCourt(result, slot, court, [...liveGames, ...completedGames])) return;
+    requestSessionChange({
+      boundarySlot: slot, boundaryCourt: court, targetCapacity: getCourtsPerSlot()[slot - 1] ?? liveCapacity,
+      courtOverrides, description: 'Upcoming games reshuffled', archiveOnConfirm: true,
+    });
+  }, [completedGames, courtOverrides, getCourtsPerSlot, liveCapacity, liveGames, requestSessionChange, result]);
 
   const adjustCourtsAtSlot = useCallback((requestedSlot: number, delta: number) => {
     if (!result || !Number.isInteger(requestedSlot)) return;
@@ -845,6 +856,7 @@ export function useLiveQueue({
     cancelSessionChange,
     resetSessionChanges,
     regenerateUpcoming,
+    reshuffleFromCourt,
     firstIncomplete,
     queueAdjustment,
     queuePromotionPrompt,

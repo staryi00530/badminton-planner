@@ -256,7 +256,10 @@ export function useScheduleActions({
     const skillFor = (name: string, level?: Player['level']) => computePlayerSkill(basePlayers.find(p => p.name === name)?.statsKey ?? name, sourceWinLoss, level);
     const playersWithSkill = applyAvailability(basePlayers).map(p => ({ ...p, skill: skillFor(p.name, p.level), ...(blockedForFirstSlot.has(p.name) && targetSlotIdx >= p.availFrom && targetSlotIdx <= p.availTo ? { availFrom: Math.max(p.availFrom, targetSlotIdx + 1) } : {}) }));
     logRosterSnapshot(playersWithSkill, 'regeneration', targetFromSlot);
-    const stateSnapshot = regenerationState(baseResult, playersWithSkill, completedGames, actualGames, overrideScores ?? scores, playedGames, targetFromSlot);
+    const retained = forcedFirstSlot && !Array.isArray(forcedFirstSlot)
+      ? playedGames.filter(game => game.planId !== (baseResult.planId ?? 'legacy') || game.slot !== targetFromSlot || game.court >= forcedFirstSlot.courts.length)
+      : playedGames;
+    const stateSnapshot = regenerationState(baseResult, playersWithSkill, completedGames, actualGames, overrideScores ?? scores, retained, targetFromSlot);
     const courtsArr = remainingPlanCourts(baseResult, playedGames, getCourtsPerSlot(overrideCourtOverrides));
     const newResult = generateSchedule(playersWithSkill, totalSlots, courtsArr, targetFromSlot - 1, stateSnapshot, forcedFirstSlot, { ...getScheduleOptions(playersWithSkill), consumedSlots: courtsArr.flatMap((count, index) => count === 0 ? [index + 1] : []) });
     if (!newResult) return null;

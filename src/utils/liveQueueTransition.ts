@@ -27,10 +27,19 @@ export function getFutureChangeBoundary(liveGames: GameRef[], completedGames: Ga
   return Math.max(1, ...liveGames.map(game => game.slot + 1), ...completedGames.map(game => game.slot + 1));
 }
 
+export function canReshuffleFromCourt(result: PlannerResult, slot: number, court: number, games: GameRef[]) {
+  return Number.isInteger(slot) && Number.isInteger(court) && court >= 0 &&
+    slot >= (result.capacityProgressFloorSlot ?? 1) &&
+    Boolean(result.schedule.find(item => item.slot === slot)?.courts[court]) &&
+    !games.some(game => game.slot > slot || (game.slot === slot && game.court >= court));
+}
+
 export function reconcileFutureSessionChange(input: {
   result: PlannerResult;
   totalSlots: number;
   boundarySlot: number;
+  boundaryCourt?: number;
+  players?: Player[];
   targetCapacity: number;
   overridePlayers?: Player[];
   courtOverrides: Record<number, number>;
@@ -39,28 +48,50 @@ export function reconcileFutureSessionChange(input: {
   scores: ScoresMap;
   regenerate: (args: RegenerateArgs) => RegeneratedPlan | null;
 }): RuntimePatch | null {
-  const boundarySlot = Math.max(input.boundarySlot, getFutureChangeBoundary(input.liveGames, input.completedGames));
+  const { boundaryCourt } = input;
+  const actualGames = [...input.completedGames, ...input.liveGames];
+  const boundarySlot = boundaryCourt === undefined
+    ? Math.max(input.boundarySlot, getFutureChangeBoundary(input.liveGames, input.completedGames))
+    : input.boundarySlot;
+  if (boundaryCourt !== undefined && !canReshuffleFromCourt(input.result, boundarySlot, boundaryCourt, actualGames)) return null;
   if (!Number.isInteger(boundarySlot) || boundarySlot > input.totalSlots) return null;
   if (!Number.isInteger(input.targetCapacity) || input.targetCapacity < 1 || input.targetCapacity > 5) return null;
+  const slotBefore = input.result.schedule.find(slot => slot.slot === boundarySlot);
+  const preserved = slotBefore?.courts.slice(0, boundaryCourt ?? 0) ?? [];
+  const indexByName = new Map((input.players ?? []).map((player, index) => [player.name, index]));
+  const forced = preserved.map(court => [...court.teamA, ...court.teamB].map(player => indexByName.get(player.name) ?? -1));
+  if (forced.some(court => court.includes(-1))) return null;
+
   const regenerated = input.regenerate({
     targetFromSlot: boundarySlot,
     baseResult: input.result,
     overridePlayers: input.overridePlayers,
     courtOverrides: input.courtOverrides,
-    actualGames: [...input.completedGames, ...input.liveGames],
+    actualGames,
+    ...(preserved.length ? { forcedFirstSlot: { courts: forced, targetCourts: input.targetCapacity } } : {}),
   });
   if (!regenerated) return null;
   const scores: ScoresMap = {};
   for (const [key, score] of Object.entries(input.scores)) {
-    const match = key.match(/^s(\d+)c/);
-    if (match && Number(match[1]) < boundarySlot) scores[key] = score;
+    const match = key.match(/^s(\d+)c(\d+)$/);
+    if (match && (Number(match[1]) < boundarySlot ||
+      (Number(match[1]) === boundarySlot && Number(match[2]) < preserved.length))) scores[key] = score;
   }
   return {
     result: {
       ...regenerated.newResult,
+      ...(input.result.preserveLineups ? { preserveLineups: true } : {}),
       schedule: [
         ...input.result.schedule.filter(slot => slot.slot < boundarySlot),
-        ...regenerated.newResult.schedule.filter(slot => slot.slot >= boundarySlot),
+        ...regenerated.newResult.schedule.filter(slot => slot.slot >= boundarySlot).map(slot =>
+          slot.slot === boundarySlot && preserved.length ? {
+            ...slot,
+            courts: [...preserved, ...slot.courts.slice(preserved.length)],
+            repeatedCourts: [
+              ...(slotBefore?.repeatedCourts.filter(court => court < preserved.length) ?? []),
+              ...slot.repeatedCourts.filter(court => court >= preserved.length),
+            ],
+          } : slot),
       ],
     },
     scores,

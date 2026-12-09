@@ -4,6 +4,31 @@ import type { Court, Player, SlotResult } from './types.js';
 import { MINIMUM_MATCHUP_QUALITY } from '../utils/gameQuality';
 import { matchingWaitingGroups } from './formatGroups';
 
+describe('adjacent-level courts', () => {
+  it('keeps most courts within one level over a four-court session with 32 players', () => {
+    const players = makePlayers(32, 0).map((player, index): Player => ({
+      ...player,
+      gender: index % 2 === 0 ? 'M' : 'F',
+      level: (2 + Math.floor(index / 8)) as Player['level'],
+    }));
+    const byName = new Map(players.map(player => [player.name, player.level ?? 3]));
+    const plan = generateSchedule(players, 12, Array(12).fill(4), 0, null, null,
+      { minimumMatchQuality: 10, courtRestrictions: [[0, 1]] }, seededRng(25))!;
+    const courts = plan.schedule.flatMap(slot => slot.courts);
+    const adjacent = courts.filter(court => {
+      const levels = [...court.teamA, ...court.teamB].map(player => byName.get(player.name)!);
+      return Math.max(...levels) - Math.min(...levels) <= 1;
+    });
+    expect(courts).toHaveLength(48);
+    expect(courts.some(court => {
+      const names = [...court.teamA, ...court.teamB].map(player => player.name);
+      return names.includes(players[0]!.name) && names.includes(players[1]!.name);
+    })).toBe(false);
+    expect(adjacent.length).toBeGreaterThanOrEqual(40);
+    expect(Math.max(...plan.gamesPlayed) - Math.min(...plan.gamesPlayed)).toBeLessThanOrEqual(2);
+  });
+});
+
 describe('low matchup quality retries', () => {
   it.each([
     { genderPoints: 15, expectedInitial: 3, improves: true },

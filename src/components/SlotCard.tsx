@@ -27,7 +27,8 @@ interface SlotCardProps {
   completedGames?: GameRef[];
   onToggleLive?: (slot: number, court: number, displayCourt?: number) => void;
   onAdjustCourts?: (slot: number, delta: number) => void;
-  onReshuffleFromSlot?: (slot: number) => void;
+  onReshuffleFromCourt?: (slot: number, court: number) => void;
+  reshuffleCourt?: number;
   blockedPlayerNames?: Set<string>;
   canShowReady: boolean;
   canStartGame?: boolean;
@@ -58,7 +59,8 @@ export default function SlotCard({
   completedGames = [],
   onToggleLive,
   onAdjustCourts,
-  onReshuffleFromSlot,
+  onReshuffleFromCourt,
+  reshuffleCourt,
   blockedPlayerNames,
   canShowReady,
   canStartGame = true,
@@ -121,9 +123,11 @@ export default function SlotCard({
         </div>
       </div>
 
-      {onReshuffleFromSlot && !editing && (
-        <button type="button" aria-label={`Reshuffle onwards from slot ${slot.slot}`}
-          onClick={() => onReshuffleFromSlot(slot.slot)}
+      {onReshuffleFromCourt && reshuffleCourt !== undefined && !editing && (
+        <button type="button" aria-label={reshuffleCourt === 0
+          ? `Reshuffle onwards from slot ${slot.slot}`
+          : `Reshuffle onwards from court ${reshuffleCourt + 1} in slot ${slot.slot}`}
+          onClick={() => onReshuffleFromCourt(slot.slot, reshuffleCourt)}
           style={{ background: C.bg, color: C.accent, border: `1px solid ${C.border}`, borderRadius: 6,
             minHeight: 36, marginBottom: 10, padding: '5px 8px', fontSize: 12, fontFamily: FONT }}>
           Reshuffle onwards

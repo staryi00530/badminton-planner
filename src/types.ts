@@ -66,6 +66,7 @@ export interface QueueRuntimeState {
   sessionChangeNotice: string | null;
   pendingSessionChange: {
     boundarySlot: number;
+    boundaryCourt?: number;
     targetCapacity: number;
     overridePlayers?: Player[];
     courtOverrides: Record<number, number>;

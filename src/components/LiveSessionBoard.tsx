@@ -1,3 +1,4 @@
+import { canReshuffleFromCourt } from '../utils/liveQueueTransition';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { SlotResult } from '../algorithm/types';
 import { C, FONT } from '../constants';
@@ -38,7 +39,8 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     return slot?.courts[ref.court] ? [{ slot, court: ref.court, displayCourt: ref.displayCourt ?? ref.court, ref }] : [];
   });
   const liveKeys = new Set(live.map(game => key(game.slot.slot, game.court)));
-  const firstVisibleSlot = Math.min(fromSlot, ...live.map(game => game.slot.slot));
+  const latestRuntimeSlot = Math.max(0, ...liveGames.map(game => game.slot), ...completedGames.map(game => game.slot));
+  const firstVisibleSlot = Math.min(fromSlot, latestRuntimeSlot || fromSlot, ...live.map(game => game.slot.slot));
   const pending = allGames.filter(game => game.slot.slot >= firstVisibleSlot
     && !completed.has(key(game.slot.slot, game.court))
     && !liveKeys.has(key(game.slot.slot, game.court)));
@@ -156,13 +158,10 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   const liveQualities = live.map(game => ({ game, quality: scoreGameQuality(game.slot.courts[game.court]!, { players: props.players, slot: game.slot.slot, history: actualHistory, preferredPairs: props.preferredQualityPairs }, qualityWeights) }));
   const gameQualityScores = new Map([...projections, ...liveQualities].map(({ game, quality }) => [key(game.slot.slot, game.court), quality.score]));
   const gameQualityAssessments = new Map([...projections, ...liveQualities].map(({ game, quality }) => [key(game.slot.slot, game.court), quality]));
-  const firstUnstartedCourtBySlot = new Map<number, number>();
-  for (const game of pending) {
-    if (game.slot.slot >= changeSlot && !firstUnstartedCourtBySlot.has(game.slot.slot)) {
-      firstUnstartedCourtBySlot.set(game.slot.slot, game.court);
-    }
-  }
-  const reshuffleGameKeys = new Set([...firstUnstartedCourtBySlot].map(([slot, court]) => key(slot, court)));
+  const actualGames = [...liveGames, ...completedGames];
+  const reshuffleGameKeys = new Set(pending
+    .filter(game => canReshuffleFromCourt(result, game.slot.slot, game.court, actualGames))
+    .map(game => key(game.slot.slot, game.court)));
   const gameProps = { ...props, blockedPlayerNames, gameQualityScores, gameQualityAssessments, reshuffleGameKeys };
   return <div ref={props.scheduleRef} role="region" aria-label="Live session board" style={{ minWidth: 0, marginBottom: 24 }}>
     <SessionSummary players={props.players} liveGames={liveGames} completedGames={completedGames} result={result} fromSlot={fromSlot} staggerMode={props.staggerMode ?? 'none'} />
