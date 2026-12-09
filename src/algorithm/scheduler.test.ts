@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { generateSchedule, generateScheduleGen, extractState, recomputeStats, normalizeUnstartedMixedCourts } from './scheduler.js';
 import type { Court, Player, SlotResult } from './types.js';
+import { MINIMUM_MATCHUP_QUALITY } from '../utils/gameQuality';
 import { matchingWaitingGroups } from './formatGroups';
 
 describe('low matchup quality retries', () => {
-  it('retries a poorly scored quartet without changing the number of courts or playing roster', () => {
+  it.each([
+    { genderPoints: 15, expectedInitial: 3, improves: true },
+    { genderPoints: 22, expectedInitial: 10, improves: false },
+  ])('tries another lineup at $expectedInitial points only when below the cutoff', ({ genderPoints, expectedInitial, improves }) => {
     const players = makePlayers(8, 0);
     const seed = 25;
     const initial = generateSchedule(players, 1, [2], 0, null, null, {}, seededRng(seed))!;
@@ -12,16 +16,18 @@ describe('low matchup quality retries', () => {
     const quartet = [...initial.schedule[0]!.courts[0]!.teamA, ...initial.schedule[0]!.courts[0]!.teamB];
     const state = extractState([], players);
     for (const a of quartet) for (const b of quartet) {
-      if (a !== b) state.opponentCount[indexes.get(a.name)!]![indexes.get(b.name)!] = 20;
+      if (a !== b) state.opponentCount[indexes.get(a.name)!]![indexes.get(b.name)!] = 3;
     }
-    const options = { qualityWeights: { gender: 0, levels: 0, partners: 0, opponents: 1 } };
+    const options = { qualityWeights: { gender: genderPoints, levels: 0, partners: 0, opponents: 1 } };
     const baseline = generateSchedule(players, 1, [2], 0, state, null, options, seededRng(seed))!;
     const retried = generateSchedule(players, 1, [2], 0, state, null,
-      { ...options, minimumMatchQuality: 0 }, seededRng(seed))!;
+      { ...options, minimumMatchQuality: MINIMUM_MATCHUP_QUALITY }, seededRng(seed))!;
     const worst = (result: typeof baseline) => Math.min(...result.schedule[0]!.courts.map(court =>
-      -court.teamA.reduce((sum, a) => sum + court.teamB.reduce((total, b) =>
+      genderPoints - court.teamA.reduce((sum, a) => sum + court.teamB.reduce((total, b) =>
         total + state.opponentCount[indexes.get(a.name)!]![indexes.get(b.name)!]!, 0), 0)));
-    expect(worst(retried)).toBeGreaterThan(worst(baseline));
+    expect(worst(baseline)).toBe(expectedInitial);
+    if (improves) expect(worst(retried)).toBeGreaterThan(expectedInitial);
+    else expect(worst(retried)).toBe(expectedInitial);
     expect(retried.schedule[0]!.courts).toHaveLength(2);
     expect(retried.gamesPlayed).toEqual(baseline.gamesPlayed);
   });

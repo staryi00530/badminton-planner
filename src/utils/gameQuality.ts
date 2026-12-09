@@ -1,5 +1,6 @@
 import type { Court, Player } from '../algorithm/types';
 
+export const MINIMUM_MATCHUP_QUALITY = 10;
 export const DEFAULT_QUALITY_WEIGHTS = { waiting: 10, gender: 15, levels: 4, partners: 3, opponents: 1, preferred: 12 };
 export type QualityWeights = typeof DEFAULT_QUALITY_WEIGHTS;
 export interface QualityContext {

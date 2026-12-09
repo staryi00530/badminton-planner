@@ -12,7 +12,7 @@ import { loadQualityWeights, saveQualityWeights } from './utils/qualityPreferenc
 import { sharedGameId } from './utils/sharedSession';
 import { playerViewUrl } from './utils/playerView';
 import { newLiveEditConflicts } from './utils/liveEditValidation';
-import { type QualityWeights } from './utils/gameQuality';
+import { MINIMUM_MATCHUP_QUALITY, type QualityWeights } from './utils/gameQuality';
 import { normalizePlayerIdentities, sameSavedPlayer, uniqueRosterPlayers } from './utils/playerIdentity';
 import { playerMetadataPatch } from './utils/playerMetadataPatch';
 import type { Player, PlayerInGame } from './algorithm/types';
@@ -314,7 +314,7 @@ function BadmintonPlanner() {
     return {
       preferMixedTeams,
       qualityWeights,
-      minimumMatchQuality: 0,
+      minimumMatchQuality: MINIMUM_MATCHUP_QUALITY,
       preferredPairs: indexPairs(preferredPairs),
       courtRestrictions: indexPairs(courtRestrictions),
     };
