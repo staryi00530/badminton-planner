@@ -53,9 +53,9 @@ function renderSlotCard(slot: SlotResult, overrides: Partial<ComponentProps<type
 }
 
 describe('SlotCard — per-slot court stepper', () => {
-  it('offers a large tablet Finish target', () => {
+  it('applies the live court action style to Finish', () => {
     renderSlotCard(makeSlot(1), { liveGames: [{ slot: 1, court: 0 }], sessionActions: true });
-    expect(screen.getByRole('button', { name: 'Finish game' })).toHaveStyle({ minHeight: '48px', fontSize: '16px' });
+    expect(screen.getByRole('button', { name: 'Finish game' })).toHaveClass('slot-court-action-live');
   });
   it('shows the current court count', () => {
     renderSlotCard(makeSlot(2));

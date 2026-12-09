@@ -204,7 +204,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     </section>
     <section style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Current game</h3>
-      <div className="schedule-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+      <div className="schedule-grid current-court-grid">
         {lanes.map(lane => <div key={lane.index} role="region" aria-label={`Court ${lane.index + 1}`} style={{ minWidth: 0 }}>
           {lane.game ? <ScheduleGame props={gameProps} game={{ ...lane.game, displayCourt: lane.index }} sessionActions waitingReason={lane.explanation} />
             : <div style={{ padding: '14px 16px', borderBottom: `1px solid ${C.border}`, overflowWrap: 'anywhere' }}>

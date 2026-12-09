@@ -434,7 +434,25 @@ async function verifySessionWorkflows(newContext) {
       };
     }).toEqual({ levels: Array(24).fill(3), courtOverrides: {}, savedPlans: [] });
     await assertLayout(page, `${stage}/ready`);
+    if (courts === 4) {
+      await lane(1).getByRole('button', { name: 'Edit', exact: true }).click();
+      await assertLayout(page, `${stage}/edit`);
+      await lane(1).getByRole('button', { name: 'Cancel', exact: true }).click();
+    }
     for (let n = 1; n <= courts; n++) await lane(n).getByRole('button', { name: 'Start game', exact: true }).click();
+    if (courts === 4) {
+      const finish = lane(1).getByRole('button', { name: 'Finish game', exact: true });
+      const buttonHeight = await finish.evaluate(button => button.getBoundingClientRect().height);
+      assert.ok(buttonHeight >= (width <= 600 ? 44 : 48), `${stage}: the Finish button has a large touch target`);
+      const [first, second, third, fourth] = await Promise.all([1, 2, 3, 4].map(n => lane(n).boundingBox()));
+      assert.ok(first && second && third && fourth, `${stage}: four court cards are present`);
+      assert.ok(Math.max(third.y + third.height, fourth.y + fourth.height) - first.y <= page.viewportSize().height,
+        `${stage}: all four current courts fit within one viewport after scrolling to the grid`);
+      assert.equal(first.y, second.y, `${stage}: courts 1 and 2 share the first row`);
+      assert.equal(third.y, fourth.y, `${stage}: courts 3 and 4 share the second row`);
+      assert.ok(second.x > first.x && third.x === first.x && fourth.x === second.x && third.y > first.y,
+        `${stage}: current courts form a 2×2 grid`);
+    }
     const original = await snapshot();
     const lineups = [];
     for (let n = 1; n <= courts; n++) {
