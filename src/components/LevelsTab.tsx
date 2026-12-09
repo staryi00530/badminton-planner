@@ -43,21 +43,27 @@ export default function LevelsTab({ players, playerHistory, onChange, onCopy }: 
   const matches = savedPlayers
     .filter(player => [player.name, ...(player.aliases ?? [])].some(name => identityNameKey(name).includes(query)));
 
-  const copyLevelsJson = async () => {
-    const json = JSON.stringify(savedPlayers.map(({ name, gender, level, aliases }) => ({
-      name, gender, level: level ?? 3, aliases: aliases ?? [],
-    })), null, 2);
+  const copyLevels = async (text: string) => {
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(json);
+        await navigator.clipboard.writeText(text);
         setCopyFeedback({ copied: true });
         return;
       }
     } catch {
       // Try the app's existing copy method if clipboard access was denied.
     }
-    setCopyFeedback(onCopy(json) ? { copied: true } : { copied: false, text: json });
+    setCopyFeedback(onCopy(text) ? { copied: true } : { copied: false, text });
   };
+
+  const copyNamesAndLevels = () => copyLevels([...savedPlayers]
+    .sort((a, b) => (b.level ?? 3) - (a.level ?? 3))
+    .map(player => `${player.name} — Level ${player.level ?? 3}`)
+    .join('\n'));
+
+  const copyLevelsJson = () => copyLevels(JSON.stringify(savedPlayers.map(({ name, gender, level, aliases }) => ({
+    name, gender, level: level ?? 3, aliases: aliases ?? [],
+  })), null, 2));
 
   return (
     <section aria-labelledby="levels-heading">
@@ -70,15 +76,16 @@ export default function LevelsTab({ players, playerHistory, onChange, onCopy }: 
           background: C.card, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6,
           padding: '8px 12px', minHeight: 44, width: 'min(100%, 320px)', fontFamily: FONT,
         }} />
+        <button type="button" onClick={copyNamesAndLevels} style={exportControlStyle}>Copy names and levels</button>
         <a href={levelsCsvUrl(savedPlayers)} download="badminton-player-levels.csv" style={exportControlStyle}>
           Export CSV
         </a>
         <button type="button" onClick={copyLevelsJson} style={exportControlStyle}>Copy JSON</button>
       </div>}
       {copyFeedback && <p role="status" style={{ color: C.textDim, fontSize: 13 }}>
-        {copyFeedback.copied ? 'Player levels copied.' : 'Clipboard unavailable. Select and copy the JSON below.'}
+        {copyFeedback.copied ? 'Player levels copied.' : 'Clipboard unavailable. Select and copy the text below.'}
       </p>}
-      {copyFeedback?.copied === false && <textarea aria-label="Player levels JSON" readOnly value={copyFeedback.text}
+      {copyFeedback?.copied === false && <textarea aria-label="Player levels to copy" readOnly value={copyFeedback.text}
         onFocus={event => event.currentTarget.select()} rows={6}
         style={{ display: 'block', width: '100%', background: C.card, color: C.text, marginBottom: 12 }} />}
       {matches.length === 0 && <p role="status" style={{ color: C.textDim }}>{savedPlayers.length ? 'No matching players.' : 'No saved players yet.'}</p>}

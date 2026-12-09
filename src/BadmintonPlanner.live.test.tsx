@@ -925,6 +925,10 @@ describe('BadmintonPlanner live game flow', () => {
       { name: 'P1', gender: 'M', level: 5, aliases: [] },
     ]));
     expect(screen.getByText('Player levels copied.')).toHaveAttribute('role', 'status');
+    await user.click(screen.getByRole('button', { name: 'Copy names and levels' }));
+    const plainText = await navigator.clipboard.readText();
+    expect(plainText.split('\n').slice(0, 2)).toEqual(['P1 — Level 5', 'Bank only — Level 4']);
+    expect(plainText.split('\n').every(line => /^.+ — Level [1-5]$/.test(line))).toBe(true);
     expect(JSON.parse(localStorage.getItem('bp-player-history')!)).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'P1', level: 5 }),
       expect.objectContaining({ name: 'Bank only', level: 4 }),
@@ -943,6 +947,7 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.queryByRole('group', { name: 'Level for Bank only' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Export CSV' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy JSON' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy names and levels' })).not.toBeInTheDocument();
   });
 
   it('keeps the device-only mode and level guidance visible across Live and Setup', async () => {
