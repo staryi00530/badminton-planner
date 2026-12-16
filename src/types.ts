@@ -80,14 +80,18 @@ export interface QueueRuntimeState {
       completedCourt: number;
       firstGame: { slot: number; court: number; players: string[] };
       blockedPlayers: string[];
+      blockedReasons?: Record<string, string>;
       lookaheadGame: { slot: number; court: number; players: string[] } | null;
       replacements: Array<{ replacee: string; replacer: string; gamesWaited?: number }>;
+      replacementOptions?: Record<string, string[]>;
+      openCourts?: number[];
     };
     nextLiveGames: GameRef[];
     nextCompletedGames: GameRef[];
     lookaheadGame: GameRef | null;
     changedSlot: number;
     targetLiveCount: number;
+    completionPatch?: Pick<RuntimePatch, 'scores' | 'winLoss'>;
   } | null;
 }
 
@@ -107,7 +111,7 @@ export interface SharePayload {
   q?: number[];
   guests?: number[];
   courtRestrictions?: CourtRestriction[];
-  cfg?: { g?: number; c?: number; capacityProgressFloorSlot?: number; totalMinutes?: number; sessionStart?: string; staggerMode?: StaggerMode; extraCourt?: ExtraCourt; courtOverrides?: Record<number, number> };
+  cfg?: { g?: number; c?: number; capacityProgressFloorSlot?: number; totalMinutes?: number; sessionStart?: string; staggerMode?: StaggerMode; extraCourt?: ExtraCourt; courtNumbers?: number[]; courtOverrides?: Record<number, number> };
   availability?: Array<{ from: number; to: number; group?: string; leavesAt?: number | null }>;
   runtime?: { live?: GameRef[]; completed?: GameRef[]; suspended?: string[]; waitingClock?: WaitingClockState };
   actions?: SharedFinishAction[];
@@ -143,6 +147,7 @@ export interface PlannerState extends QueueRuntimeState {
   totalMinutes: number;
   gameMinutes: number;
   numCourts: number;
+  courtNumbers?: number[];
   extraCourt: ExtraCourt;
   courtOverrides: Record<number, number>;
   staggerMode: StaggerMode;
@@ -217,6 +222,7 @@ export interface PlannerPersistedState {
   totalMinutes: number;
   gameMinutes: number;
   numCourts: number;
+  courtNumbers?: number[];
   extraCourt: ExtraCourt;
   courtOverrides: Record<number, number>;
   staggerMode: StaggerMode;

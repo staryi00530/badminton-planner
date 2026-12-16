@@ -7,7 +7,7 @@ import { plannerStorageKey } from './plannerStorage';
 const BACKUP_KEYS = [
   'bp-players', 'bp-player-history', 'bp-player-level-scale', 'bp-bank-level-scale',
   'bp-totalMinutes', 'bp-gameMinutes', 'bp-numCourts', 'bp-extraCourt',
-  'bp-courtOverrides', 'bp-staggerMode', 'bp-sessionStart', 'bp-result',
+  'bp-courtOverrides', 'bp-court-numbers', 'bp-staggerMode', 'bp-sessionStart', 'bp-result',
   'bp-live-games', 'bp-completed-games', 'bp-suspended-player-names', 'bp-scores',
   'bp-waiting-clock', 'bp-played-games', 'bp-history-epoch', 'bp-prefer-mixed-teams', 'bp-preferred-pairs',
   'bp-is-confirmed', 'bp-loaded-plan-id', 'bp-quality-weights', 'bp-active-tab',
@@ -66,7 +66,7 @@ export function persistDeviceSessionCopy(state: PlannerState, qualityWeights: Qu
   const fields = {
     players: 'bp-players', playerHistory: 'bp-player-history',
     totalMinutes: 'bp-totalMinutes', gameMinutes: 'bp-gameMinutes', numCourts: 'bp-numCourts',
-    extraCourt: 'bp-extraCourt', courtOverrides: 'bp-courtOverrides', staggerMode: 'bp-staggerMode',
+    extraCourt: 'bp-extraCourt', courtOverrides: 'bp-courtOverrides', courtNumbers: 'bp-court-numbers', staggerMode: 'bp-staggerMode',
     sessionStart: 'bp-sessionStart', result: 'bp-result', liveGames: 'bp-live-games',
     completedGames: 'bp-completed-games', suspendedPlayerNames: 'bp-suspended-player-names',
     waitingClock: 'bp-waiting-clock', scores: 'bp-scores', playedGames: 'bp-played-games', historyEpoch: 'bp-history-epoch',

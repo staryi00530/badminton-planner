@@ -188,6 +188,7 @@ export function reconstructScheduleFromSharePayload(
     staggerMode: cfg?.staggerMode ?? 'none',
     extraCourt: cfg?.extraCourt ?? { enabled: false, startMin: 60, durationMin: 90 },
     courtOverrides: cfg?.courtOverrides ?? {},
+    courtNumbers: cfg?.courtNumbers ?? [],
     liveGames: refs(data.runtime?.live),
     completedGames,
     suspendedPlayerNames: data.runtime?.suspended ?? [],

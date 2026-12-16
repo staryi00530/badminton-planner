@@ -2,7 +2,7 @@ import AnnounceNameButton from './AnnounceNameButton';
 import { C, COURT_BG, COURT_COLORS, FONT } from '../constants';
 import CourtElapsedTime from './CourtElapsedTime';
 import GameQualityBreakdown, { type GameQualityAssessment } from './GameQualityBreakdown';
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { Court, Player, SlotResult } from '../algorithm/types';
 import type { EditLayout, ScoresMap } from '../types';
 import type { GameRef } from '../utils/liveQueue';
@@ -14,6 +14,9 @@ interface SlotCardProps {
   scores: ScoresMap;
   editing: boolean;
   editLayout: EditLayout | null;
+  editNotice?: string | null;
+  editReason?: string;
+  onEditReasonChange?: (reason: string) => void;
   isAdmin: boolean;
   slotTime: (slot: number) => string;
   startSlotEdit: (slot: number) => void;
@@ -34,7 +37,9 @@ interface SlotCardProps {
   canStartGame?: boolean;
   visibleCourtIndexes?: number[];
   compactGameView?: boolean;
+  courtNumber?: (index: number) => number;
   displayCourt?: number;
+  openCourtIndexes?: number[];
   sessionActions?: boolean;
   waitingReason?: string;
   qualityScore?: number;
@@ -46,6 +51,9 @@ export default function SlotCard({
   scores,
   editing,
   editLayout,
+  editNotice,
+  editReason,
+  onEditReasonChange,
   isAdmin,
   slotTime,
   startSlotEdit,
@@ -66,12 +74,16 @@ export default function SlotCard({
   canStartGame = true,
   visibleCourtIndexes,
   compactGameView = false,
+  courtNumber = index => index + 1,
   displayCourt,
+  openCourtIndexes,
   sessionActions = false,
   waitingReason,
   qualityScore,
   qualityAssessment,
 }: SlotCardProps) {
+  const [selectedCourt, setSelectedCourt] = useState<number>();
+  const assignedCourt = selectedCourt != null && openCourtIndexes?.includes(selectedCourt) ? selectedCourt : displayCourt;
   const stepBtnStyle = { background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.textMuted, fontSize: 12, fontWeight: 700, fontFamily: FONT, width: 20, height: 20, lineHeight: 1, cursor: 'pointer' };
   const visibleCourts = (visibleCourtIndexes ?? slot.courts.map((_, ci) => ci))
     .map(ci => ({ ci, court: slot.courts[ci] }))
@@ -95,13 +107,13 @@ export default function SlotCard({
   };
 
   return (
-    <div className="slot-card" style={{ background: C.card, border: `1px solid ${editing ? C.amber : C.border}`, borderRadius: 10, boxShadow: C.shadow }}>
-      <div className="slot-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <span style={{ fontSize: 13, color: C.textDim, fontWeight: 600 }}>
-          SLOT {slot.slot}{headerCourt ? ` · COURT ${headerCourt.court}` : ''}
+    <div className="slot-card" style={{ background: `var(--match-card, ${C.card})`, border: `1px solid ${editing ? C.amber : `var(--match-border, ${C.border})`}`, borderRadius: 10, boxShadow: C.shadow }}>
+      <div className="slot-card-header">
+        <span style={{ fontSize: 13, color: `var(--match-label, ${C.textDim})`, fontWeight: 600 }}>
+          SLOT {slot.slot}{headerCourt ? ` · COURT ${courtNumber(headerCourt.court - 1)}` : ''}
         </span>
         <div className="slot-card-header-controls" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 12, color: C.textMuted }}>{slotTime(slot.slot)}</span>
+          <span style={{ fontSize: 12, color: `var(--match-label, ${C.textMuted})` }}>{slotTime(slot.slot)}</span>
           {onAdjustCourts && !editing && !isSingleCourtView && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
               <button onClick={() => onAdjustCourts(slot.slot, -1)} disabled={slot.courts.length <= 1} title="Remove a court, starting this slot through the rest of the session" style={{ ...stepBtnStyle, opacity: slot.courts.length <= 1 ? 0.35 : 1 }}>
@@ -126,7 +138,7 @@ export default function SlotCard({
       {onReshuffleFromCourt && reshuffleCourt !== undefined && !editing && (
         <button type="button" aria-label={reshuffleCourt === 0
           ? `Reshuffle onwards from slot ${slot.slot}`
-          : `Reshuffle onwards from court ${reshuffleCourt + 1} in slot ${slot.slot}`}
+          : `Reshuffle onwards from court ${courtNumber(reshuffleCourt)} in slot ${slot.slot}`}
           onClick={() => onReshuffleFromCourt(slot.slot, reshuffleCourt)}
           style={{ background: C.bg, color: C.accent, border: `1px solid ${C.border}`, borderRadius: 6,
             minHeight: 36, marginBottom: 10, padding: '5px 8px', fontSize: 12, fontFamily: FONT }}>
@@ -152,7 +164,7 @@ export default function SlotCard({
               if (!court) return null;
               return (
               <div key={ci} className="slot-court" style={{ background: COURT_BG[ci], borderLeft: `3px solid ${COURT_COLORS[ci]}`, borderRadius: 6, marginBottom: 6 }}>
-                {(editLayout.courts.length > 1 || isSingleCourtView) && <div style={{ fontSize: 10, color: COURT_COLORS[ci], fontWeight: 700, marginBottom: 4, textTransform: 'uppercase' }}>Court {(displayCourt ?? ci) + 1}</div>}
+                {(editLayout.courts.length > 1 || isSingleCourtView) && <div style={{ fontSize: 10, color: COURT_COLORS[ci], fontWeight: 700, marginBottom: 4, textTransform: 'uppercase' }}>Court {courtNumber(displayCourt ?? ci)}</div>}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <div className="slot-edit-team" style={{ display: 'flex', gap: 4 }}>
                     {slotPicker({ type: 'court', ci, idx: 0 }, court[0] ?? '', genderByName, allNames)}
@@ -175,6 +187,17 @@ export default function SlotCard({
                 ))}
               </div>
             )}
+            {onEditReasonChange && <label style={{ display: 'block', fontSize: 12, marginTop: 8 }}>
+              Edit reason (optional)
+              <select value={editReason ?? ''} onChange={event => onEditReasonChange(event.target.value)}>
+                <option value="">No reason selected</option>
+                <option value="Better matchup">Better matchup</option>
+                <option value="Player request">Player request</option>
+                <option value="Timing or rotation">Timing or rotation</option>
+                <option value="Other">Other</option>
+              </select>
+            </label>}
+            {editNotice && <p role="alert" style={{ color: C.amber, fontSize: 12, marginTop: 8 }}>{editNotice}</p>}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
               <button onClick={applySlotEditOnly} title="Swap players in this game only — every other slot stays exactly as already generated/shared" style={{ background: C.card, color: C.text, border: `1px solid ${C.accentDim}`, borderRadius: 6, padding: '6px 10px', fontSize: 11, fontWeight: 700, fontFamily: FONT, minHeight: 30 }}>
                 This game only
@@ -204,55 +227,40 @@ export default function SlotCard({
         const isReady = canShowReady && canStartGame && !isLive && !isCompleted && blockedPlayerNames && blockedPlayerNames.size > 0 && !hasBlockedPlayer;
         const isQueued = !isLive && !isCompleted && !isWaiting && !canStartGame;
         const actionLabel = isLive ? (sessionActions ? 'Finish game' : '✓ Done') : isCompleted ? 'Restart' : isWaiting ? 'Waiting' : isQueued ? 'Queued' : (sessionActions ? 'Start game' : 'Start');
-        const actionColor = isLive ? '#fff' : isWaiting ? C.amber : isCompleted ? C.green : C.accent;
+        const actionColor = isLive ? 'var(--match-on-accent, #fff)' : isWaiting ? C.amber : isCompleted ? C.green : `var(--match-action, ${C.accent})`;
         const actionBorder = isLive ? '#ef4444' : isWaiting ? C.amber : isCompleted ? C.green : C.accentDim;
         const actionTitle = isLive ? 'Mark game as finished' : isWaiting ? 'Waiting for players still on court' : isQueued ? 'Queued until a court is free' : isCompleted ? 'Restart this game' : 'Start this game';
         return (
-        <div key={ci} className="slot-court" style={{ background: COURT_BG[ci], borderLeft: `3px solid ${isLive ? '#ef4444' : isCompleted ? C.green : isWaiting ? C.amber : COURT_COLORS[ci]}`, borderRadius: 6, marginBottom: visibleIdx < visibleCourts.length - 1 ? 6 : 0 }}>
+        <div key={ci} className="slot-court match-lineup" data-live={isLive} data-ready={isReady || (!isLive && !isCompleted && !isQueued && !isWaiting)} style={{ background: `var(--match-lineup, ${COURT_BG[ci] ?? C.card})`, borderLeft: `var(--match-stripe, 3px) solid ${isLive ? '#ef4444' : isCompleted ? C.green : isWaiting ? C.amber : COURT_COLORS[ci]}`, borderRadius: 6, marginBottom: visibleIdx < visibleCourts.length - 1 ? 6 : 0 }}>
           {(slot.courts.length > 1 || isSingleCourtView || slot.repeatedCourts?.includes(ci) || onToggleLive || isLive || isReady || isWaiting) && (
             <div style={{ fontSize: 10, fontWeight: 700, marginBottom: 4, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              {(slot.courts.length > 1 || isSingleCourtView) && <span style={{ color: isLive ? '#ef4444' : isCompleted ? C.green : isWaiting ? C.amber : COURT_COLORS[ci] }}>Court {displayCourt != null ? displayCourt + 1 : court.court}</span>}
+              {(slot.courts.length > 1 || isSingleCourtView) && <span style={{ color: isLive ? '#ef4444' : isCompleted ? C.green : isWaiting ? C.amber : COURT_COLORS[ci] }}>Court {courtNumber(displayCourt ?? ci)}</span>}
               {slot.repeatedCourts?.includes(ci) && <span style={{ color: C.amber }}>⚠ repeat group</span>}
-              {isLive && <span style={{ color: '#ef4444' }}>● LIVE</span>}
+              {isLive && <span style={{ color: 'var(--match-live, #ef4444)' }}>● LIVE</span>}
               {isLive && <CourtElapsedTime startedAt={liveGame.startedAt} />}
               {isCompleted && !isLive && <span style={{ color: C.green }}>✓ DONE</span>}
               {isWaiting && <span style={{ color: C.amber }}>⏳ WAITING</span>}
               {isReady && <span style={{ color: C.green }} title="Everyone on this court is free to start">✓ Ready</span>}
-              <div style={{ flex: 1 }} />
-              {onToggleLive && (
-                <button className={isLive ? "slot-court-action slot-court-action-live" : "slot-court-action"} onClick={() => !isLive && displayCourt != null ? onToggleLive(slot.slot, ci, displayCourt) : onToggleLive(slot.slot, ci)} disabled={isWaiting || isQueued} title={actionTitle} style={{ background: isLive ? '#ef4444' : 'none', color: actionColor, border: `1px solid ${actionBorder}`, borderRadius: 4, fontWeight: 700, fontFamily: FONT, cursor: isWaiting || isQueued ? 'not-allowed' : 'pointer', lineHeight: 1.4, opacity: isWaiting || isQueued ? 0.75 : 1 }}>
-                  {actionLabel}
-                </button>
-              )}
             </div>
           )}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-            <div className="slot-team" style={{ textAlign: 'center' }}>
-              {court.teamA.map((p, pi) => {
-                const blocked = !isLive && blockedPlayerNames?.has(p.name);
-                return (
-                  <span key={pi} className="slot-team-player" style={{ color: blocked ? C.amber : (p.gender === 'F' ? C.pink : C.accent), fontWeight: 600 }}>
-                    <span>{p.name}{blocked ? ' ⏳' : ''}</span><AnnounceNameButton name={p.name} />
-                    {pi === 0 && <span className="slot-team-separator"> · </span>}
-                  </span>
-                );
-              })}
-            </div>
-            <span style={{ color: C.textMuted, fontSize: 11, fontWeight: 700 }}>VS</span>
-            <div className="slot-team" style={{ textAlign: 'center' }}>
-              {court.teamB.map((p, pi) => {
-                const blocked = !isLive && blockedPlayerNames?.has(p.name);
-                return (
-                  <span key={pi} className="slot-team-player" style={{ color: blocked ? C.amber : (p.gender === 'F' ? C.pink : C.accent), fontWeight: 600 }}>
-                    <span>{p.name}{blocked ? ' ⏳' : ''}</span><AnnounceNameButton name={p.name} />
-                    {pi === 0 && <span className="slot-team-separator"> · </span>}
-                  </span>
-                );
-              })}
-            </div>
+          <div className="slot-lineup">
+            {[court.teamA, court.teamB].map((team, teamIndex) => (
+              <div key={teamIndex} className="slot-team" role="group" aria-label={teamIndex === 0 ? 'Team A' : 'Team B'}
+                style={teamIndex === 1 ? { borderColor: C.border } : undefined}>
+                {team.map(player => {
+                  const blocked = !isLive && blockedPlayerNames?.has(player.name);
+                  return (
+                    <div key={player.name} className="slot-team-player" style={{ color: player.gender === 'F' ? C.pink : C.accent }}>
+                      <span>{player.name}{blocked ? ' ⏳' : ''}</span>
+                      <AnnounceNameButton name={player.name} />
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
 
-          {isWaiting && waitingReason && <p style={{ margin: '8px 0 0', fontSize: 12, color: C.amber, overflowWrap: 'anywhere' }}>{waitingReason}</p>}
+          {isWaiting && waitingReason && <p style={{ margin: '8px 0 0', fontSize: 12, color: C.amber, overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>{waitingReason}</p>}
 
           {(() => {
             const key = `s${slot.slot}c${ci}`;
@@ -280,6 +288,17 @@ export default function SlotCard({
               </div>
             );
           })()}
+          {onToggleLive && <div className="match-game-controls">
+              {!editing && !isLive && !isWaiting && !isQueued && displayCourt != null && (openCourtIndexes?.length ?? 0) > 1 && (
+                <select aria-label={`Court number for slot ${slot.slot} game ${ci + 1}`} value={assignedCourt}
+                  onChange={event => setSelectedCourt(Number(event.target.value))}>
+                  {openCourtIndexes?.map(index => <option key={index} value={index}>Court {courtNumber(index)}</option>)}
+                </select>
+              )}
+                <button className={isLive ? "slot-court-action slot-court-action-live" : "slot-court-action"} onClick={() => !isLive && assignedCourt != null ? onToggleLive(slot.slot, ci, assignedCourt) : onToggleLive(slot.slot, ci)} disabled={isWaiting || isQueued} title={actionTitle} style={{ background: isLive ? 'var(--match-live, #ef4444)' : 'none', color: actionColor, border: `1px solid ${actionBorder}`, borderRadius: 4, fontWeight: 700, fontFamily: FONT, cursor: isWaiting || isQueued ? 'not-allowed' : 'pointer', lineHeight: 1.4, opacity: isWaiting || isQueued ? 0.75 : 1 }}>
+                  {actionLabel}
+                </button>
+          </div>}
         </div>
         );
       })}

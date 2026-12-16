@@ -1,9 +1,11 @@
+import { recomputeStats } from '../algorithm/scheduler';
+import { scoreGameQuality, type QualityWeights } from '../utils/gameQuality';
 import { stampNewLiveGames } from '../utils/liveQueue';
 import { findCourtRestriction } from '../utils/courtRestrictions';
 import { excludeQuarantinedGames } from '../utils/quarantine';
 import { actualGamesWaited } from '../utils/gamesWaited';
 import { useCallback, useMemo } from 'react';
-import type { Player } from '../algorithm/types';
+import type { Court, Player } from '../algorithm/types';
 import type { CourtRestriction, PlannerResult, QueueRuntimeState, RuntimePatch, ScoresMap, WinLossMap } from '../types';
 import { EMPTY_QUEUE_STATE } from '../utils/undoSnapshot';
 export type { QueueAdjustmentNotice } from '../types';
@@ -33,6 +35,9 @@ interface LiveQueueOptions extends QueueRuntimeState {
   scores: ScoresMap;
   courtOverrides: Record<number, number>;
   courtRestrictions?: CourtRestriction[];
+  qualityWeights?: QualityWeights;
+  eligiblePlayers?: Player[];
+  courtNumber?: (index: number) => number;
   isConfirmed: boolean;
   getCourtsPerSlot: (overrides?: Record<number, number>) => number[];
   regenerate: (args: RegenerateArgs) => RegeneratedPlan | null;
@@ -146,6 +151,9 @@ export function useLiveQueue({
   scores,
   courtOverrides,
   courtRestrictions,
+  qualityWeights,
+  eligiblePlayers = players,
+  courtNumber = index => index + 1,
   isConfirmed,
   getCourtsPerSlot,
   regenerate,
@@ -220,7 +228,7 @@ export function useLiveQueue({
     return forcedCourts;
   }, [players, result]);
 
-  const applyLiveGamesUpdate = useCallback((newLiveGames: GameRef[], changedSlot: number, newCompletedGames = completedGames, extraPatch: RuntimePatch = {}, options: { targetLiveCount?: number; suspendedPlayerNames?: string[]; overridePlayers?: Player[]; overrideResult?: PlannerResult; regenerate?: boolean; queueChoice?: 'lookahead' | 'substitute'; queueGame?: GameRef | null; flowId?: string } = {}) => {
+  const applyLiveGamesUpdate = useCallback((newLiveGames: GameRef[], changedSlot: number, newCompletedGames = completedGames, extraPatch: RuntimePatch = {}, options: { manualEdit?: 'this-game-only' | 'apply-and-regenerate'; manualEditReason?: string; targetLiveCount?: number; suspendedPlayerNames?: string[]; overridePlayers?: Player[]; overrideResult?: PlannerResult; regenerate?: boolean; queueChoice?: 'lookahead' | 'substitute'; queueGame?: GameRef | null; flowId?: string } = {}) => {
     recordUndo();
     const scheduleResult = options.overrideResult ?? result;
     const targetLiveCount = options.targetLiveCount ?? newLiveGames.length;
@@ -567,8 +575,115 @@ export function useLiveQueue({
       duplicateLivePlayers,
       regenerated: Boolean(patch.result),
     });
+    if (options.manualEdit && result && nextResult) {
+      const before = result.schedule.find(slot => slot.slot === changedSlot);
+      const after = nextResult.schedule.find(slot => slot.slot === changedSlot);
+      const lineup = (court: Court | undefined) => court ? {
+        teamA: court.teamA.map(player => player.name), teamB: court.teamB.map(player => player.name),
+      } : null;
+      const courts = Array.from({ length: Math.max(before?.courts.length ?? 0, after?.courts.length ?? 0) }, (_, index) => ({
+        court: index + 1, before: lineup(before?.courts[index]), after: lineup(after?.courts[index]),
+      })).filter(delta => JSON.stringify(delta.before) !== JSON.stringify(delta.after));
+      if (courts.length) {
+        const names = new Set(courts.flatMap(delta => [
+          ...(delta.before?.teamA ?? []), ...(delta.before?.teamB ?? []),
+          ...(delta.after?.teamA ?? []), ...(delta.after?.teamB ?? []),
+        ]));
+        const waited = actualGamesWaited(result.schedule, players, completedGames, liveGames);
+        liveQueueDebug('edit:applied', {
+          flowId, slot: changedSlot, mode: options.manualEdit, reason: options.manualEditReason || null, courts,
+          liveGamesBefore: describeGames(liveGames, result),
+          players: players.filter(player => names.has(player.name)).map(player => ({
+            name: player.name, level: player.level ?? 3, gamesWaited: waited[player.name] ?? 0,
+          })),
+        });
+      }
+    }
     patchState(patch);
-  }, [completedGames, courtRestrictions, describeGames, firstIncomplete, forcedLiveCourtsForSlot, fromSlot, getCourtsPerSlot, liveGames, livePlayerNamesFor, regenerate, result, scores, suspendedPlayerNames, totalSlots, patchState, recordUndo]);
+  }, [completedGames, courtRestrictions, describeGames, firstIncomplete, forcedLiveCourtsForSlot, fromSlot, getCourtsPerSlot, liveGames, livePlayerNamesFor, players, regenerate, result, scores, suspendedPlayerNames, totalSlots, patchState, recordUndo]);
+
+  const previewFromSlot = Math.min(changeSlot, Math.max(1, ...liveGames.map(game => game.slot), ...completedGames.map(game => game.slot)),
+    ...liveGames.map(game => game.slot));
+  const unavailableAtSlot = useCallback((name: string, slot: number) => {
+    const player = eligiblePlayers.find(item => item.name === name);
+    return !player || player.quarantined || player.availFrom > slot - 1 || player.availTo < slot - 1;
+  }, [eligiblePlayers]);
+
+  const buildPromotion = (nextLiveGames: GameRef[], nextCompletedGames: GameRef[], changedSlot: number, lane: number, targetLiveCount: number) => {
+    if (!result) return null;
+    const decision = getQueuePromotionDecision({
+      schedule: result.schedule, liveGames: nextLiveGames, completedGames: nextCompletedGames,
+      changedSlot, previewFromSlot, suspendedPlayerNames, courtRestrictions, unavailableAtSlot,
+    });
+    if (!decision.first) return null;
+    const firstGame = describeGames([decision.first], result)[0]!;
+    const lookaheadGame = decision.lookahead ? describeGames([decision.lookahead], result)[0]! : null;
+    const usedCourts = new Set(nextLiveGames.map(game => (game.displayCourt ?? game.court) + 1));
+    const openCourts = Array.from({ length: liveCapacity }, (_, index) => index + 1).filter(court => !usedCourts.has(court));
+    const proposedCourt = openCourts.includes(lane + 1) ? lane + 1 : openCourts[0] ?? lane + 1;
+    const busy = livePlayerNamesFor(nextLiveGames, result);
+    const waited = actualGamesWaited(result.schedule, players, nextCompletedGames, nextLiveGames);
+    const byName = new Map(players.map(player => [player.name, player]));
+    const reserved = firstGame.players.filter(name => !decision.firstBlockedPlayers.includes(name));
+    const pool = players.filter(player => !busy.has(player.name) && !suspendedPlayerNames.includes(player.name)
+      && !firstGame.players.includes(player.name) && !unavailableAtSlot(player.name, firstGame.slot));
+    const replacementOptions = Object.fromEntries(decision.firstBlockedPlayers.map(name => [name, pool.filter(
+      player => !findCourtRestriction([...reserved, player.name], courtRestrictions),
+    ).map(player => player.name)]));
+    const replacements: NonNullable<QueueRuntimeState['queuePromotionPrompt']>['prompt']['replacements'] = [];
+    const usedPlayers = new Set(reserved);
+    for (const replacee of decision.firstBlockedPlayers) {
+      const rank = (replacer: string) => {
+        const team = firstGame.players.map(name =>
+          byName.get(name === replacee ? replacer : replacements.find(item => item.replacee === name)?.replacer ?? name));
+        return team.every(Boolean) ? scoreGameQuality({
+          court: proposedCourt, teamA: [team[0]!, team[1]!], teamB: [team[2]!, team[3]!],
+        }, { players, slot: firstGame.slot }, qualityWeights).score : 0;
+      };
+      const candidates = replacementOptions[replacee]!.filter(name => !usedPlayers.has(name)
+        && !findCourtRestriction([...usedPlayers, name], courtRestrictions));
+      candidates.sort((a, b) => (waited[b] ?? 0) - (waited[a] ?? 0) || rank(b) - rank(a));
+      const replacer = candidates[0];
+      if (!replacer) continue;
+      usedPlayers.add(replacer);
+      replacements.push({ replacee, replacer, gamesWaited: waited[replacer] ?? 0 });
+    }
+    const blockedReasons = Object.fromEntries(decision.firstBlockedPlayers.map(name => {
+      const game = nextLiveGames.find(item => livePlayerNamesFor([item], result).has(name));
+      const reason = game ? `still playing on Court ${courtNumber(game.displayCourt ?? game.court)}`
+        : unavailableAtSlot(name, firstGame.slot) || suspendedPlayerNames.includes(name) ? 'unavailable for this game' : 'blocked by a court restriction';
+      return [name, reason];
+    }));
+    return {
+      first: decision.first,
+      pending: {
+        flowId: nextQueueFlowId(),
+        prompt: { completedCourt: proposedCourt, firstGame, blockedPlayers: decision.firstBlockedPlayers, blockedReasons,
+          lookaheadGame, replacements, replacementOptions, openCourts },
+        nextLiveGames, nextCompletedGames, lookaheadGame: decision.lookahead, changedSlot, targetLiveCount,
+      } satisfies NonNullable<QueueRuntimeState['queuePromotionPrompt']>,
+    };
+  };
+
+  const finishWithPreview = (nextLiveGames: GameRef[], changedSlot: number, nextCompletedGames: GameRef[],
+    lane: number, targetLiveCount: number, completionPatch: Pick<RuntimePatch, 'scores' | 'winLoss'> = {}) => {
+    const proposal = nextLiveGames.length < targetLiveCount
+      ? buildPromotion(nextLiveGames, nextCompletedGames, changedSlot, lane, targetLiveCount) : null;
+    if (proposal?.pending.prompt.blockedPlayers.length) {
+      setQueuePromotionPrompt({ ...proposal.pending, completionPatch });
+      return;
+    }
+    const planned = proposal ? [...nextLiveGames, { ...proposal.first, players: proposal.pending.prompt.firstGame.players,
+      displayCourt: proposal.pending.prompt.completedCourt - 1 }] : nextLiveGames;
+    if (proposal) {
+      const { firstGame, completedCourt } = proposal.pending.prompt;
+      liveQueueDebug('queue:promote', {
+        flowId: proposal.pending.flowId, reason: 'reserved-lineup', reservationPreserved: true,
+        promotedPhysicalCourt: completedCourt, reservedLineupBefore: firstGame, reservedLineupAfter: firstGame,
+      });
+    }
+    applyLiveGamesUpdate(planned, changedSlot, nextCompletedGames, completionPatch, { targetLiveCount: planned.length, regenerate: false });
+  };
 
   const toggleLiveGame = useCallback((slotNum: number, court: number, displayCourt?: number) => {
     const flowId = nextQueueFlowId();
@@ -577,6 +692,15 @@ export function useLiveQueue({
       const names = snapshotGame(slotNum, court).players ?? [];
       if (findCourtRestriction(names, courtRestrictions)) {
         setSessionChangeNotice('A court restriction blocks this lineup. Regenerate upcoming games or edit the lineup.');
+        return;
+      }
+      const busy = livePlayerNamesFor(liveGames, result);
+      if (names.some(name => busy.has(name))) {
+        setSessionChangeNotice('A player in this lineup is still on court.');
+        return;
+      }
+      if (displayCourt != null && (displayCourt < 0 || displayCourt >= liveCapacity || liveGames.some(game => (game.displayCourt ?? game.court) === displayCourt))) {
+        setSessionChangeNotice('That court is unavailable. Choose an open court.');
         return;
       }
       if (names.some(name => quarantinedNames.includes(name))) {
@@ -610,107 +734,68 @@ export function useLiveQueue({
       nextLiveGames: describeGames(nextLiveGames),
       nextCompletedGames: describeGames(nextCompletedGames),
     });
-    if (isLive && result && nextLiveGames.length < targetLiveCount) {
-      const decision = getQueuePromotionDecision({
-        schedule: result.schedule,
-        liveGames: nextLiveGames,
-        completedGames: nextCompletedGames,
-        changedSlot: slotNum,
-        suspendedPlayerNames,
-        courtRestrictions,
-      });
-      liveQueueDebug('queue:promotion-decision', {
-        flowId,
-        completedGame: describeGames([snapshotGame(slotNum, court)], result)[0],
-        remainingLiveGames: describeGames(nextLiveGames, result),
-        firstGame: decision.first ? describeGames([decision.first], result)[0] : null,
-        firstBlockedPlayers: decision.firstBlockedPlayers,
-        lookaheadGame: decision.lookahead ? describeGames([decision.lookahead], result)[0] : null,
-        mode: decision.mode,
-      });
-      if (decision.first && decision.firstBlockedPlayers.length > 0) {
-        const substitution = substituteQueuedGame(
-          result,
-          decision.first,
-          players,
-          livePlayerNamesFor(nextLiveGames, result),
-          new Set(suspendedPlayerNames),
-          nextCompletedGames,
-          nextLiveGames,
-          courtRestrictions,
-        );
-        const completedGame = liveGames.find(game => gameMatches(game, slotNum, court));
-        const completedCourt = (completedGame?.displayCourt ?? court) + 1;
-        setQueuePromotionPrompt({
-          flowId,
-          prompt: {
-            completedCourt,
-            firstGame: describeGames([decision.first], result)[0]!,
-            blockedPlayers: decision.firstBlockedPlayers,
-            lookaheadGame: decision.lookahead ? describeGames([decision.lookahead], result)[0]! : null,
-            replacements: substitution?.replacements ?? [],
-          },
-          nextLiveGames,
-          nextCompletedGames,
-          lookaheadGame: decision.lookahead ? { ...decision.lookahead, players: describeGames([decision.lookahead], result)[0]!.players } : null,
-          changedSlot: slotNum,
-          targetLiveCount,
-        });
-        liveQueueDebug('queue:prompt-open', {
-          flowId,
-          completedCourt,
-          firstGame: describeGames([decision.first], result)[0],
-          blockedPlayers: decision.firstBlockedPlayers,
-          lookaheadGame: decision.lookahead ? describeGames([decision.lookahead], result)[0] : null,
-          replacements: substitution?.replacements ?? [],
-        });
-        return;
-      }
+    if (isLive) {
+      const physicalCourt = liveGames.find(game => gameMatches(game, slotNum, court))?.displayCourt ?? court;
+      finishWithPreview(nextLiveGames, slotNum, nextCompletedGames, physicalCourt, targetLiveCount);
+    } else {
+      applyLiveGamesUpdate(nextLiveGames, slotNum, nextCompletedGames, {}, { flowId });
     }
-    applyLiveGamesUpdate(nextLiveGames, slotNum, nextCompletedGames, {}, isLive ? { targetLiveCount, flowId } : { flowId });
-  }, [applyLiveGamesUpdate, completedGames, courtRestrictions, describeGames, liveCapacity, liveGames, livePlayerNamesFor, players, result, snapshotGame, suspendedPlayerNames, quarantinedNames, setSessionChangeNotice, patchState]);
+  }, [applyLiveGamesUpdate, completedGames, courtRestrictions, describeGames, finishWithPreview, liveCapacity, liveGames, livePlayerNamesFor, result, snapshotGame, quarantinedNames, setSessionChangeNotice]);
 
-  // Opening a proposal after a remote Finish must never finish again, reroll a
-  // lineup, record undo or replace confirmed runtime progress.
-  const prepareQueuePromotionForOpenCourt = useCallback((changedSlot = Math.max(0, fromSlot - 1), displayCourt?: number) => {
+  const prepareQueuePromotionForOpenCourt = (changedSlot = Math.max(0, fromSlot - 1), displayCourt?: number) => {
     if (!result || liveGames.length >= liveCapacity) return null;
-    const decision = getQueuePromotionDecision({ schedule: result.schedule, liveGames, completedGames, changedSlot, suspendedPlayerNames, courtRestrictions });
-    if (!decision.first || decision.firstBlockedPlayers.length === 0) return null;
-    const substitution = substituteQueuedGame(result, decision.first, players, livePlayerNamesFor(liveGames, result), new Set(suspendedPlayerNames), completedGames, liveGames, courtRestrictions);
-    const usedLanes = new Set(liveGames.map(game => game.displayCourt ?? game.court));
-    const lane = displayCourt ?? Array.from({ length: liveCapacity }, (_, i) => i).find(i => !usedLanes.has(i)) ?? 0;
-    const proposal: NonNullable<QueueRuntimeState['queuePromotionPrompt']> = {
-      flowId: nextQueueFlowId(),
-      prompt: { completedCourt: lane + 1, firstGame: describeGames([decision.first], result)[0]!, blockedPlayers: decision.firstBlockedPlayers, lookaheadGame: decision.lookahead ? describeGames([decision.lookahead], result)[0]! : null, replacements: substitution?.replacements ?? [] },
-      nextLiveGames: liveGames, nextCompletedGames: completedGames,
-      lookaheadGame: decision.lookahead ? { ...decision.lookahead, players: describeGames([decision.lookahead], result)[0]!.players } : null,
-      changedSlot, targetLiveCount: Math.min(liveCapacity, liveGames.length + 1),
-    };
-    patchState({ queuePromotionPrompt: proposal });
-    return proposal;
-  }, [completedGames, courtRestrictions, describeGames, fromSlot, liveCapacity, liveGames, livePlayerNamesFor, patchState, players, result, suspendedPlayerNames]);
+    const proposal = buildPromotion(liveGames, completedGames, changedSlot, displayCourt ?? 0, liveGames.length + 1);
+    if (!proposal?.pending.prompt.blockedPlayers.length) return null;
+    setQueuePromotionPrompt(proposal.pending);
+    return proposal.pending;
+  };
 
-  const resolveQueuePromotion = useCallback((choice: 'lookahead' | 'substitute') => {
-    if (!queuePromotionPrompt) return;
+  const resolveQueuePromotion = (choice: 'lookahead' | 'substitute',
+    choices?: Array<{ replacee: string; replacer: string }>, courtNumber?: number) => {
+    if (!queuePromotionPrompt || !result) return;
     const pending = queuePromotionPrompt;
-    liveQueueDebug('queue:prompt-choice', {
-      flowId: pending.flowId ?? null,
-      choice,
-      selectedGame: choice === 'lookahead' ? pending.lookaheadGame : null,
-      queuedFirstGame: pending.prompt.firstGame,
-      blockedPlayers: pending.prompt.blockedPlayers,
-      replacementsPreview: pending.prompt.replacements,
-      liveGamesBeforeApply: describeGames(pending.nextLiveGames),
-      completedGamesBeforeApply: describeGames(pending.nextCompletedGames),
-    });
-    applyLiveGamesUpdate(pending.nextLiveGames, pending.changedSlot, pending.nextCompletedGames, {}, {
-      targetLiveCount: pending.targetLiveCount,
-      queueChoice: choice,
-      queueGame: choice === 'lookahead' ? pending.lookaheadGame : null,
-      flowId: pending.flowId,
-    });
+    const prompt = pending.prompt;
+    const chosen = choice === 'lookahead' ? prompt.lookaheadGame : prompt.firstGame;
+    if (!chosen) return;
+    const lane = (courtNumber ?? prompt.completedCourt) - 1;
+    const names = chosen.players.map(name => choice === 'substitute'
+      ? (choices ?? prompt.replacements).find(item => item.replacee === name)?.replacer ?? name : name);
+    const busy = livePlayerNamesFor(pending.nextLiveGames, result);
+    const original = result.schedule.find(slot => slot.slot === chosen.slot)?.courts[chosen.court - 1];
+    const stillMatches = original && [...original.teamA, ...original.teamB].every((player, index) => player.name === chosen.players[index]);
+    const valid = stillMatches && new Set(names).size === 4 && !findCourtRestriction(names, courtRestrictions)
+      && !names.some(name => busy.has(name) || suspendedPlayerNames.includes(name) || unavailableAtSlot(name, chosen.slot))
+      && prompt.openCourts?.includes(lane + 1);
+    if (!valid) {
+      setSessionChangeNotice('The queued lineup or court is no longer available. Review the current games and try again.');
+      setQueuePromotionPrompt(null);
+      return;
+    }
+    let overrideResult: PlannerResult | undefined;
+    const extra = { ...pending.completionPatch };
+    if (choice === 'substitute') {
+      const lineup = names.map(name => players.find(player => player.name === name)!);
+      const schedule = result.schedule.map(slot => slot.slot !== chosen.slot ? slot : { ...slot, courts: slot.courts.map(
+        (court, index) => index === chosen.court - 1 ? {
+          ...court, teamA: [lineup[0]!, lineup[1]!] as Court['teamA'], teamB: [lineup[2]!, lineup[3]!] as Court['teamB'],
+        } : court,
+      ) });
+      overrideResult = { ...result, ...recomputeStats(schedule, players), preserveLineups: true };
+      extra.scores = { ...(extra.scores ?? scores) };
+      delete extra.scores[`s${chosen.slot}c${chosen.court - 1}`];
+    }
+    applyLiveGamesUpdate([...pending.nextLiveGames, { slot: chosen.slot, court: chosen.court - 1, displayCourt: lane, players: names }],
+      pending.changedSlot, pending.nextCompletedGames, extra, { targetLiveCount: pending.targetLiveCount, overrideResult, regenerate: false });
+    if (choice === 'substitute') {
+      const waited = actualGamesWaited(result.schedule, players, pending.nextCompletedGames, pending.nextLiveGames);
+      liveQueueDebug('queue:substitution-applied', {
+        flowId: pending.flowId, queuedGame: chosen,
+        replacements: (choices ?? prompt.replacements).map(item => ({ ...item, gamesWaited: waited[item.replacer] ?? 0 })),
+        promotedGame: { ...chosen, players: names, displayCourt: lane + 1 },
+      });
+    }
     setQueuePromotionPrompt(null);
-  }, [applyLiveGamesUpdate, describeGames, queuePromotionPrompt, patchState]);
+  };
 
   const cancelQueuePromotion = useCallback(() => {
     if (queuePromotionPrompt) {
@@ -722,6 +807,14 @@ export function useLiveQueue({
     }
     patchState({ queuePromotionPrompt: null });
   }, [patchState, queuePromotionPrompt]);
+
+  const leavePromotionCourtOpen = () => {
+    if (!queuePromotionPrompt) return;
+    const pending = queuePromotionPrompt;
+    applyLiveGamesUpdate(pending.nextLiveGames, pending.changedSlot, pending.nextCompletedGames,
+      pending.completionPatch ?? {}, { targetLiveCount: pending.nextLiveGames.length, regenerate: false });
+    setQueuePromotionPrompt(null);
+  };
 
   const applySessionChange = useCallback((change: NonNullable<typeof pendingSessionChange>) => {
     if (!result) return;
@@ -846,6 +939,7 @@ export function useLiveQueue({
 
   return {
     applyLiveGamesUpdate,
+    finishWithPreview,
     adjustCourtsAtSlot,
     blockedPlayerNames,
     changeSlot,
@@ -861,6 +955,7 @@ export function useLiveQueue({
     queueAdjustment,
     queuePromotionPrompt,
     resolveQueuePromotion,
+    leavePromotionCourtOpen,
     prepareQueuePromotionForOpenCourt,
     cancelQueuePromotion,
     setPlayerJoining,

@@ -116,6 +116,8 @@ export interface LiveQueueTransitionInput {
   changedSlot: number;
   suspendedPlayerNames: string[];
   courtRestrictions?: CourtRestriction[];
+  previewFromSlot?: number;
+  unavailableAtSlot?: (name: string, slot: number) => boolean;
 }
 
 export interface LiveQueueTransitionResult {
@@ -175,26 +177,31 @@ export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 
   const suspendedNames = new Set(input.suspendedPlayerNames);
   const candidates = input.schedule
     .flatMap(slot => slot.courts.map((_, court) => ({ slot: slot.slot, court })))
-    .filter(game => game.slot > input.changedSlot && !completedKeys.has(gameKey(game)) && !liveKeys.has(gameKey(game))
-      && !findCourtRestriction(courtPlayers(input.schedule, game), input.courtRestrictions))
-    .slice(0, 2);
+    .filter(game => game.slot >= (input.previewFromSlot ?? input.changedSlot + 1)
+      && !completedKeys.has(gameKey(game)) && !liveKeys.has(gameKey(game))
+      && (input.previewFromSlot !== undefined || !findCourtRestriction(courtPlayers(input.schedule, game), input.courtRestrictions)));
+  const blocked = (game: GameRef) => {
+    const names = courtPlayers(input.schedule, game);
+    return [...new Set([
+      ...names.filter(name => liveNames.has(name) || suspendedNames.has(name) || input.unavailableAtSlot?.(name, game.slot)),
+      ...(findCourtRestriction(names, input.courtRestrictions) ?? []),
+    ])];
+  };
   const first = candidates[0] ?? null;
   if (!first) return { first: null, firstBlockedPlayers: [], lookahead: null, mode: 'substitute-first' };
 
-  const firstPlayers = courtPlayers(input.schedule, first);
-  const firstBlockedPlayers = firstPlayers.filter(name => liveNames.has(name) || suspendedNames.has(name));
+  const firstBlockedPlayers = blocked(first);
   if (firstBlockedPlayers.length === 0) {
     return { first, firstBlockedPlayers, lookahead: null, mode: 'promote-first' };
   }
 
-  const lookahead = candidates[1] ?? null;
-  const lookaheadPlayable = lookahead && playableCandidate(input.schedule, lookahead, input.liveGames, input.completedGames, suspendedNames)
-    && !courtPlayers(input.schedule, lookahead).some(name => liveNames.has(name));
+  const lookahead = (input.previewFromSlot === undefined ? candidates.slice(1, 2) : candidates.slice(1))
+    .find(game => playableCandidate(input.schedule, game, input.liveGames, input.completedGames, suspendedNames) && blocked(game).length === 0) ?? null;
   return {
     first,
     firstBlockedPlayers,
-    lookahead: lookaheadPlayable ? lookahead : null,
-    mode: lookaheadPlayable ? 'choose' : 'substitute-first',
+    lookahead,
+    mode: lookahead ? 'choose' : 'substitute-first',
   };
 }
 

@@ -65,6 +65,7 @@ export interface ScheduleOptions {
   preferredPairs?: Array<[number, number]>; // soft teammate preferences, expressed as player indices
   qualityWeights?: Partial<QualityWeights>;
   minimumMatchQuality?: number;
+  projectedReleaseByPlayer?: ReadonlyMap<string, number>;
 }
 
 /** Repair an invalid grouping, preferring existing selections and always returning valid courts. */
@@ -845,6 +846,37 @@ export function* generateScheduleGen(
           !(options.courtRestrictions ?? []).some(([a, b]) => after.includes(a) && after.includes(b)),
       );
       selected = courtGroups.flat();
+    }
+    if (!isForcedSlot && slot === startFrom && options.projectedReleaseByPlayer?.size) {
+      const releases = options.projectedReleaseByPlayer;
+      const readyAt = (group: number[]) => Math.max(...group.map(i => releases.get(players[i]!.name) ?? 0));
+      courtGroups.sort((a, b) => readyAt(a) - readyAt(b));
+      const firstTimed = courtGroups.findIndex(group => readyAt(group) > 0);
+      const nextGroup = courtGroups[firstTimed];
+      if (nextGroup) {
+        const score = (group: number[]) => Math.max(...viablePairings(group).map(matchupScore));
+        const allowed = (before: number[], after: number[]) =>
+          courtLevelSpan(after, players) <= Math.max(1, courtLevelSpan(before, players)) &&
+          (!courtGroupHistory.has(groupKey(after)) || courtGroupHistory.has(groupKey(before))) &&
+          !(options.courtRestrictions ?? []).some(([a, b]) => after.includes(a) && after.includes(b));
+        // Preserve fully available games. On the first timed game, look for an
+        // earlier release among ties that preserve selection and match quality.
+        for (let later = firstTimed + 1; later < courtGroups.length; later++) {
+          const other = courtGroups[later]!;
+          for (let a = 0; a < nextGroup.length; a++) for (let b = 0; b < other.length; b++) {
+            if (players[nextGroup[a]!]!.gender !== players[other[b]!]!.gender) continue;
+            const next = [...nextGroup];
+            const rest = [...other];
+            next[a] = other[b]!;
+            rest[b] = nextGroup[a]!;
+            if (readyAt(next) >= readyAt(nextGroup) || !allowed(nextGroup, next) || !allowed(other, rest)
+              || score(next) < score(nextGroup) || score(rest) < score(other)) continue;
+            nextGroup[a] = next[a]!;
+            other[b] = rest[b]!;
+          }
+        }
+        courtGroups.sort((a, b) => readyAt(a) - readyAt(b));
+      }
     }
     repeatedCourts.length = 0;
     courtGroups.forEach((group, index) => {

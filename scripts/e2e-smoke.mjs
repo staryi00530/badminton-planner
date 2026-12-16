@@ -66,13 +66,17 @@ async function assertLayout(page, step) {
       if (rect.width && rect.height && visible(element)) items.push({ element, rect, label: `button ${element.textContent.trim()}` });
     }
     for (const { element, rect, label } of items) {
-      if (rect.left < -1 || rect.right > innerWidth + 1) issues.push(`${label} outside viewport`);
+      const scroller = element.closest('.court-board-scroll');
+      if (!scroller && (rect.left < -1 || rect.right > innerWidth + 1)) issues.push(`${label} outside viewport`);
       // Text fragments allow wrapped player names, but not text escaping its container.
       for (let parent = element; parent && parent !== document.body; parent = parent.parentElement) {
         const bounds = parent.getBoundingClientRect();
         const style = getComputedStyle(parent);
-        if (rect.left < bounds.left - 1 || rect.right > bounds.right + 1) issues.push(`${label} escapes ${parent.tagName}`);
+        const left = parent === scroller ? bounds.left - scroller.scrollLeft : bounds.left;
+        const right = parent === scroller ? left + scroller.scrollWidth : bounds.right;
+        if (rect.left < left - 1 || rect.right > right + 1) issues.push(`${label} escapes ${parent.tagName}`);
         if (['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowY) && (rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1)) issues.push(`${label} vertically clipped`);
+        if (parent === scroller) break;
       }
     }
     for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
@@ -448,10 +452,11 @@ async function verifySessionWorkflows(newContext) {
       assert.ok(first && second && third && fourth, `${stage}: four court cards are present`);
       assert.ok(Math.max(third.y + third.height, fourth.y + fourth.height) - first.y <= page.viewportSize().height,
         `${stage}: all four current courts fit within one viewport after scrolling to the grid`);
-      assert.equal(first.y, second.y, `${stage}: courts 1 and 2 share the first row`);
-      assert.equal(third.y, fourth.y, `${stage}: courts 3 and 4 share the second row`);
-      assert.ok(second.x > first.x && third.x === first.x && fourth.x === second.x && third.y > first.y,
-        `${stage}: current courts form a 2×2 grid`);
+      assert.ok([second, third, fourth].every(court => court.y === first.y), `${stage}: courts share one row`);
+      assert.ok(first.x < second.x && second.x < third.x && third.x < fourth.x, `${stage}: courts run left to right`);
+      const scrolls = await page.getByRole('region', { name: 'Court rows' })
+        .evaluate(board => board.scrollWidth > board.clientWidth);
+      assert.equal(scrolls, width < 4 * 224 + 32, `${stage}: court rows scroll only when they cannot fit`);
     }
     const original = await snapshot();
     const lineups = [];

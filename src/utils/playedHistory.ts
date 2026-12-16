@@ -31,13 +31,24 @@ const copyGame = (game: PlayedGame): PlayedGame => ({
   waitingIds:[...game.waitingIds], ...(game.score ? {score:{...game.score}} : {}),
 });
 
+/** A different recorded start distinguishes a replay from a renumbered court. */
+export function samePlayedGame(first: PlayedGame, second: PlayedGame): boolean {
+  return first.id === second.id || (provenance(first) === provenance(second)
+    && (first.startedAt === undefined || second.startedAt === undefined || first.startedAt === second.startedAt));
+}
+
 /** Existing snapshots win: migration must never reinterpret an already recorded game. */
 export function mergePlayedGames(existing: PlayedGame[], records: PlayedGame[]): PlayedGame[] {
-  const ids = new Set<string>(), sources = new Set<string>();
-  return [...existing,...records].filter(game=>{
-    const key=provenance(game);
-    if(ids.has(game.id)||sources.has(key)) return false;
-    ids.add(game.id); sources.add(key); return true;
+  const ids = new Set<string>();
+  const sources = new Map<string, PlayedGame[]>();
+  return [...existing, ...records].filter(game => {
+    const key = provenance(game);
+    const similar = sources.get(key) ?? [];
+    if (ids.has(game.id) || similar.some(previous => samePlayedGame(previous, game))) return false;
+    ids.add(game.id);
+    similar.push(game);
+    sources.set(key, similar);
+    return true;
   }).map(copyGame);
 }
 

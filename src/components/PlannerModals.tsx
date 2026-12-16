@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { C, FONT, ICONS } from '../constants';
-import type { SavedPlan, SharePayload } from '../types';
+import type { QueueRuntimeState, SavedPlan, SharePayload } from '../types';
 
 function ModalShell({ children, maxWidth = 400 }: { children: ReactNode; maxWidth?: number }) {
   return (
@@ -34,31 +34,35 @@ export function PinPromptModal({ pinInput, pinError, setPinInput, submitPin, clo
   );
 }
 
-export interface QueuePromotionPrompt {
-  completedCourt: number;
-  firstGame: { slot: number; court: number; players: string[] };
-  blockedPlayers: string[];
-  lookaheadGame: { slot: number; court: number; players: string[] } | null;
-  replacements: Array<{ replacee: string; replacer: string; gamesWaited?: number }>;
-}
+export type QueuePromotionPrompt = NonNullable<QueueRuntimeState['queuePromotionPrompt']>['prompt'];
 
-export function QueuePromotionModal({ prompt, onUseLookahead, onSubstitute, onCancel }: {
+export function QueuePromotionModal({ prompt, onUseLookahead, onSubstitute, onCancel, onLeaveOpen, courtNumber = index => index + 1 }: {
   prompt: QueuePromotionPrompt;
-  onUseLookahead: () => void;
-  onSubstitute: () => void;
+  onUseLookahead: (court: number) => void;
+  onSubstitute: (replacements: Array<{ replacee: string; replacer: string }>, court: number) => void;
   onCancel: () => void;
+  onLeaveOpen?: () => void;
+  courtNumber?: (index: number) => number;
 }) {
+  const [court, setCourt] = useState(prompt.completedCourt);
+  const [picks, setPicks] = useState<Record<string, string>>(() =>
+    Object.fromEntries(prompt.replacements.map(({ replacee, replacer }) => [replacee, replacer])));
+  const replacements = prompt.blockedPlayers.flatMap(replacee => picks[replacee] ? [{ replacee, replacer: picks[replacee]! }] : []);
+  const formatLineup = (players: string[]) => `${players.slice(0, 2).join(' & ')} vs ${players.slice(2).join(' & ')}`;
+  const canSubstitute = replacements.length === prompt.blockedPlayers.length && new Set(replacements.map(item => item.replacer)).size === replacements.length;
   return (
     <ModalShell maxWidth={440}>
-      <p role="heading" aria-level={2} style={{ fontWeight: 700, marginBottom: 4 }}>Court {prompt.completedCourt} is ready</p>
+      <p role="heading" aria-level={2} style={{ fontWeight: 700, marginBottom: 4 }}>Court {courtNumber(prompt.completedCourt - 1)} is ready</p>
       <p style={{ fontSize: 13, color: C.textDim, margin: '0 0 12px' }}>
-        The next queued game cannot start as-is because {prompt.blockedPlayers.map((name, index) => (
+        The next queued game is blocked. {prompt.blockedReasons ? prompt.blockedPlayers.map((name, index) => (
+          <span key={name}>{index > 0 && '; '}<strong>{name}</strong> is {prompt.blockedReasons?.[name]}</span>
+        )) : <> {prompt.blockedPlayers.map((name, index) => (
           <span key={name}>{index > 0 && ', '}<strong>{name}</strong></span>
-        ))} {prompt.blockedPlayers.length === 1 ? 'is' : 'are'} still playing.
+        ))} {prompt.blockedPlayers.length === 1 ? 'is' : 'are'} still playing or unavailable for this game</>}.
       </p>
       <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px 10px', marginBottom: 12 }}>
         <div style={{ fontSize: 10, color: C.textMuted, textTransform: 'uppercase', marginBottom: 4 }}>First queued game</div>
-        <div style={{ fontSize: 13, fontWeight: 600 }}>{prompt.firstGame.players.join(' · ')}</div>
+        <div style={{ fontSize: 13, fontWeight: 600 }}>{formatLineup(prompt.firstGame.players)}</div>
         {prompt.replacements.length > 0 && (
           <div style={{ fontSize: 12, color: C.amber, marginTop: 6 }}>
             Suggested: {prompt.replacements.map(({ replacee, replacer, gamesWaited }, index) => (
@@ -67,16 +71,34 @@ export function QueuePromotionModal({ prompt, onUseLookahead, onSubstitute, onCa
           </div>
         )}
       </div>
+      {prompt.replacementOptions && prompt.blockedPlayers.map(name => (
+        <label key={name} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8, fontSize: 13 }}>
+          Substitute for {name}
+          <select aria-label={`Substitute for ${name}`} value={picks[name] ?? ''}
+            onChange={event => setPicks(current => ({ ...current, [name]: event.target.value }))}>
+            <option value="">Choose player</option>
+            {(prompt.replacementOptions?.[name] ?? []).map(option =>
+              <option key={option} value={option} disabled={replacements.some(item => item.replacee !== name && item.replacer === option)}>{option}</option>)}
+          </select>
+        </label>
+      ))}
+      {prompt.openCourts && <label style={{ display: 'flex', gap: 8, marginBottom: 12, fontSize: 13 }}>
+        Court number
+        <select value={court} onChange={event => setCourt(Number(event.target.value))}>
+          {prompt.openCourts.map(number => <option key={number} value={number}>{courtNumber(number - 1)}</option>)}
+        </select>
+      </label>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {prompt.lookaheadGame && (
-          <button onClick={onUseLookahead} aria-label="Use next playable game" style={{ background: C.accentDim, color: '#fff', border: 'none', borderRadius: 6, padding: '10px', fontWeight: 700, fontFamily: FONT }}>
+          <button onClick={() => onUseLookahead(court)} aria-label="Use next playable game" style={{ background: C.accentDim, color: '#fff', border: 'none', borderRadius: 6, padding: '10px', fontWeight: 700, fontFamily: FONT }}>
             Use next playable game
-            <span style={{ display: 'block', fontSize: 11, fontWeight: 400, opacity: 0.85, marginTop: 2 }}>{prompt.lookaheadGame.players.join(' · ')}</span>
+            <span style={{ display: 'block', fontSize: 11, fontWeight: 400, opacity: 0.85, marginTop: 2 }}>{formatLineup(prompt.lookaheadGame.players)}</span>
           </button>
         )}
-        <button onClick={onSubstitute} style={{ background: prompt.lookaheadGame ? C.card : C.accentDim, color: prompt.lookaheadGame ? C.text : '#fff', border: `1px solid ${prompt.lookaheadGame ? C.border : 'transparent'}`, borderRadius: 6, padding: '10px', fontWeight: 700, fontFamily: FONT }}>
+        <button disabled={!canSubstitute} onClick={() => onSubstitute(replacements, court)} style={{ background: prompt.lookaheadGame ? C.card : C.accentDim, color: prompt.lookaheadGame ? C.text : '#fff', border: `1px solid ${prompt.lookaheadGame ? C.border : 'transparent'}`, borderRadius: 6, padding: '10px', fontWeight: 700, fontFamily: FONT }}>
           Substitute unavailable players
         </button>
+        {onLeaveOpen && <button onClick={onLeaveOpen}>Leave court open</button>}
         <button onClick={onCancel} style={{ background: 'transparent', color: C.textDim, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px', fontFamily: FONT }}>Cancel</button>
       </div>
     </ModalShell>

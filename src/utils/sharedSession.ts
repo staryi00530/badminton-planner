@@ -8,7 +8,7 @@ import { makePlayedGame, mergePlayedGames } from './playedHistory';
 import { publicPlayedGames } from './playedHistoryCodec';
 
 export type SharedAction =
-  | { type: 'finish' | 'start'; id: string; gameId: string; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
+  | { type: 'finish' | 'start'; id: string; gameId: string; expectedNextGameId?: string | null; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
   | { type: 'start_timers'; id: string; at: number; gameIds: string[] }
   | { type: 'undo'; id: string; target: string; at?: number; confirmDependents?: boolean };
 
@@ -21,6 +21,14 @@ function indices(data: SharePayload, game: GameRef): number[] {
 export function sharedGameId(data: SharePayload, slot: number, court: number): string {
   const lineup = indices(data, { slot, court }).map(i => data.ids?.[i] ?? data.p[i]?.[0] ?? '?');
   return JSON.stringify(data.planId ? [data.planId, slot, court, lineup] : [slot, court, lineup]);
+}
+
+export function firstQueuedSharedGame(data: SharePayload, live: GameRef[], completed: GameRef[]) {
+  const latest = Math.max(0, ...live.map(game => game.slot), ...completed.map(game => game.slot));
+  const boundary = Math.max(1, latest + 1, data.cfg?.capacityProgressFloorSlot ?? 1);
+  const firstVisible = Math.min(boundary, latest || boundary, ...live.map(game => game.slot));
+  return data.slots.flatMap(slot => (slot.c ?? []).map((_, court) => ({ slot: slot.s, court })))
+    .find(game => game.slot >= firstVisible && !completed.some(item => same(item, game)) && !live.some(item => same(item, game)));
 }
 
 export function commitSharedSnapshot(current: SharePayload | null, expectedRevision: number, next: SharePayload): SharePayload | null {
@@ -133,13 +141,15 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
       if (completed.some(item => same(item, game))) return acknowledgeDuplicate();
       const active = live.find(item => same(item, game));
       if (!active) return null;
+      const head = firstQueuedSharedGame(data, live, completed);
+      const nextId = head ? sharedGameId(data, head.slot, head.court) : null;
+      if (action.expectedNextGameId !== undefined && action.expectedNextGameId !== nextId) return null;
       const played = makePlayedGame(decoded.result, decoded.players, { ...active, id: action.gameId }, decoded.scores, live, action.at ?? 0);
       if (!played) return null;
       data.history = mergePlayedGames(data.history, [played]);
       live = live.filter(item => !same(item, game));
       completed = [...completed, active];
-      const next = data.slots.flatMap(slot => (slot.c ?? []).map((_, court) => ({ slot: slot.s, court })))
-        .find(item => !completed.some(done => same(done, item)) && !live.some(on => same(on, item)) && available(item) && !hasConflict(item, live));
+      const next = head && available(head) && !hasConflict(head, live) ? head : null;
       const used = new Set(live.map(g => g.displayCourt ?? g.court));
       const finishingLane = active.displayCourt ?? active.court;
       const lane = finishingLane < capacity && !used.has(finishingLane) ? finishingLane : Array.from({ length: capacity }, (_, i) => i).find(i => !used.has(i));

@@ -1,7 +1,7 @@
 import { canReshuffleFromCourt } from '../utils/liveQueueTransition';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { SlotResult } from '../algorithm/types';
-import { C, FONT } from '../constants';
+import { C, COURT_NUMBER_FIELD, COURT_SETTINGS_BOX, FONT } from '../constants';
 import { liveQueueDebug } from '../utils/liveQueue';
 import { findCourtRestriction } from '../utils/courtRestrictions';
 import type { CourtRestriction, StaggerMode } from '../types';
@@ -22,6 +22,8 @@ interface LiveSessionBoardProps extends ScheduleGridProps {
   onQualityWeightsChange?: (weights: QualityWeights) => void;
   playedGames?: PlayedGame[];
   onStartSessionTimers?: () => void;
+  onAddVenueCourt?: (slot: number, number: string) => void;
+  onReviewQueuedGame?: (court: number) => void;
   sessionTimersDisabled?: boolean;
   waitingPanel?: ReactNode;
 }
@@ -29,6 +31,8 @@ interface LiveSessionBoardProps extends ScheduleGridProps {
 const key = (slot: number, court: number) => `${slot}:${court}`;
 
 export default function LiveSessionBoard(props: LiveSessionBoardProps) {
+  const [addedCourt, setAddedCourt] = useState('');
+  const courtNumber = props.courtNumber ?? (index => index + 1);
   const [localQualityWeights, setQualityWeights] = useState(DEFAULT_QUALITY_WEIGHTS);
   const qualityWeights = props.qualityWeights ?? localQualityWeights;
   const { result, liveGames = [], completedGames = [], fromSlot, queueAdjustment } = props;
@@ -46,6 +50,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     && !liveKeys.has(key(game.slot.slot, game.court)));
   const plannedCapacity = props.liveCapacity ?? Math.max(0, ...result.schedule.map(slot => slot.courts.length));
   const capacity = Number.isFinite(plannedCapacity) ? plannedCapacity : 5;
+  useEffect(() => setAddedCourt(''), [capacity]);
   const changeSlot = props.changeSlot ?? fromSlot;
   const changeCapacity = props.changeCapacity ?? capacity;
   const lastSlot = Math.max(0, ...result.schedule.map(slot => slot.slot));
@@ -56,7 +61,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   for (const game of live) {
     const court = game.slot.courts[game.court];
     if (!court) continue;
-    for (const name of game.ref.players ?? [...court.teamA, ...court.teamB].map(player => player.name)) busyPlayers.set(name, game.displayCourt + 1);
+    for (const name of game.ref.players ?? [...court.teamA, ...court.teamB].map(player => player.name)) busyPlayers.set(name, courtNumber(game.displayCourt));
   }
   const blockedPlayerNames = new Set([...busyPlayers.keys(), ...(props.blockedPlayerNames ?? [])]);
   const waitingReason = (game: ScheduledGame) => {
@@ -69,7 +74,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     return lineup.filter(player => blockedPlayerNames.has(player.name)).map(player => {
       const lane = busyPlayers.get(player.name);
       return lane ? `${player.name} is still playing on Court ${lane}.` : `${player.name} is unavailable for this game.`;
-    }).join(' ');
+    }).join('\n');
   };
   const laneGames = new Map<number, ScheduledGame>(live.map(game => [game.displayCourt, game]));
   const readyGames = pending.slice(0, Math.max(0, capacity - live.length));
@@ -93,12 +98,13 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   const upcoming = pending.slice(readyGames.length);
   const nextGames = upcoming.slice(0, capacity);
   const futureGames = upcoming.slice(capacity);
+  const futureSlots = [...new Set(futureGames.map(game => game.slot.slot))];
   const ready = lanes.find(lane => lane.status === 'Ready');
   const waiting = lanes.find(lane => lane.index < capacity && lane.status === 'Waiting');
   const instruction = ready
-    ? `Court ${ready.index + 1} is ready. Send these four players to Court ${ready.index + 1}, then select Start game.`
+    ? `Court ${courtNumber(ready.index)} is ready. Send these four players to Court ${courtNumber(ready.index)}, then select Start game.`
     : waiting
-      ? `Court ${waiting.index + 1} is waiting: ${waiting.explanation}`
+      ? `Court ${courtNumber(waiting.index)} is waiting:\n${waiting.explanation}`
       : live.length > 0
         ? 'Games are live. Select Finish game on the court when its game is over.'
         : 'No more games. The session is complete.';
@@ -177,13 +183,13 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
       <p style={{ fontSize: 12 }}>Higher matchup points mean a better fit. Rotation priority and play eligibility are separate. {props.onQualityWeightsChange ? 'Weights apply to future generated team splits and compare planned games; current lineups remain unchanged.' : 'These local weights compare planned games; they do not change lineups.'} Waiting counts eligible completed games since last play; unknown levels use 3.</p>
       <p>Projected average matchup: {projectedAverage == null ? 'No unplayed games' : `${projectedAverage.toFixed(1)} points across ${projections.length} unplayed games`}. Assumes retained completed history plus earlier projected games in plan order; waiting adds no points. {live.length} live games assessed separately.</p>
       {liveQualities.map(({ game, quality }) => {
-        return <p key={`live:${key(game.slot.slot, game.court)}`}>Live Court {game.displayCourt + 1}: {quality.score} matchup points · {quality.format}{quality.formatCompromise && ` · ${quality.formatCompromise}`}</p>;
+        return <p key={`live:${key(game.slot.slot, game.court)}`}>Live Court {courtNumber(game.displayCourt)}: {quality.score} matchup points · {quality.format}{quality.formatCompromise && ` · ${quality.formatCompromise}`}</p>;
       })}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
         {(Object.keys(qualityLabels) as Array<keyof typeof qualityLabels>).map(name => <label key={name} style={{ fontSize: 12 }}>{qualityLabels[name]} weight <input aria-label={`${qualityLabels[name]} weight`} type="number" min={0} max={100} value={qualityWeights[name]} onChange={event => { const next = { ...qualityWeights, [name]: Math.max(0, Math.min(100, Number(event.target.value) || 0)) }; setQualityWeights(next); props.onQualityWeightsChange?.(next); }} style={{ width: 56 }} /></label>)}
       </div>
       {projections.map(({game, court, quality}) => {
-        return <details key={key(game.slot.slot, game.court)} style={{ marginTop: 8 }}><summary>Slot {game.slot.slot} · Court {court.court}: {quality.score} matchup points · {quality.format}{!quality.eligible && ' · Blocked now'}</summary>
+        return <details key={key(game.slot.slot, game.court)} style={{ marginTop: 8 }}><summary>Slot {game.slot.slot} · Court {courtNumber(game.court)}: {quality.score} matchup points · {quality.format}{!quality.eligible && ' · Blocked now'}</summary>
           {quality.reasons.length > 0 && <p>{quality.reasons.join('; ')}</p>}
           {quality.formatCompromise && <p>{quality.formatCompromise}</p>}
           {quality.assumedLevels.length > 0 && <p>Assumed level 3: {quality.assumedLevels.join(', ')}</p>}
@@ -193,13 +199,21 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
         </details>;
       })}
     </details></section>}
-    {props.onAdjustCourts && <section aria-label="Court capacity" style={{ marginBottom: 16 }}>
+    {props.onAdjustCourts && <section aria-label="Court capacity" style={{ ...COURT_SETTINGS_BOX, marginBottom: 16 }}>
       <p style={{ margin: '0 0 8px', color: C.textDim, fontSize: 12 }}>
         {canChange ? `Court changes from slot ${changeSlot}: ${changeCapacity} court${changeCapacity === 1 ? '' : 's'} planned.` : 'No upcoming slot can be changed.'}
       </p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        {props.onAddVenueCourt && <label style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, color: C.textDim, fontSize: 12 }}>
+          New court number{' '}
+          <input type="number" min="1" step="1" value={addedCourt} onChange={event => setAddedCourt(event.target.value)}
+            placeholder={String(courtNumber(changeCapacity))} disabled={!canChange || changeCapacity >= 5} style={COURT_NUMBER_FIELD} />
+        </label>}
         {([{ label: 'Add court', delta: 1, icon: 'chevron-up', disabled: changeCapacity >= 5 }, { label: 'Remove court', delta: -1, icon: 'chevron-down', disabled: changeCapacity <= 1 }]).map(action =>
-          <button key={action.label} onClick={() => props.onAdjustCourts?.(changeSlot, action.delta)} disabled={!canChange || action.disabled} title={`${action.label} from slot ${changeSlot}; current games stay on court`} style={{ display: 'flex', alignItems: 'center', gap: 6, background: C.card, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px 12px', fontFamily: FONT, fontSize: 12, opacity: !canChange || action.disabled ? 0.5 : 1 }}>
+          <button key={action.label} onClick={() => {
+            if (action.delta === 1 && props.onAddVenueCourt) props.onAddVenueCourt(changeSlot, addedCourt);
+            else props.onAdjustCourts?.(changeSlot, action.delta);
+          }} disabled={!canChange || action.disabled} title={`${action.label} from slot ${changeSlot}; current games stay on court`} style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 34, background: C.bg, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px 12px', fontFamily: FONT, fontSize: 12, opacity: !canChange || action.disabled ? 0.5 : 1 }}>
             <LucideIcon name={action.icon} size={14} />{action.label}
           </button>
         )}
@@ -207,31 +221,53 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     </section>}
     <section aria-label="What happens now?" style={{ borderLeft: `3px solid ${waiting && !ready ? C.amber : C.green}`, padding: '8px 12px', marginBottom: 16, overflowWrap: 'anywhere' }}>
       <h2 style={{ fontSize: 15, margin: '0 0 6px' }}>What happens now?</h2>
-      <p role="status" style={{ margin: 0, fontSize: 14 }}>{instruction}</p>
+      <p role="status" style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-line' }}>{instruction}</p>
+      {waiting?.game && pending[0] === waiting.game && props.onReviewQueuedGame && (
+        <button type="button" onClick={() => props.onReviewQueuedGame?.(waiting.index)}>Review lineup options</button>
+      )}
       {queueAdjustment && <p role="status" style={{ margin: '8px 0 0', color: C.amber, fontSize: 13 }}>
         {queueAdjustment.replacements.length > 0
           ? queueAdjustment.replacements.map(({ court, replacer, replacee }) => `Court ${court} updated: ${replacer} replaced ${replacee} because ${replacee} is still playing.`).join(' ')
-          : `Court ${queueAdjustment.promotedGame.displayCourt + 1} updated: the next playable game is now on court because ${queueAdjustment.unavailablePlayers.join(', ')} ${queueAdjustment.unavailablePlayers.length === 1 ? 'is' : 'are'} still playing.`}
+          : `Court ${courtNumber(queueAdjustment.promotedGame.displayCourt)} updated: the next playable game is now on court because ${queueAdjustment.unavailablePlayers.join(', ')} ${queueAdjustment.unavailablePlayers.length === 1 ? 'is' : 'are'} still playing.`}
       </p>}
     </section>
-    <section style={{ marginBottom: 18 }}>
+    <div className="court-board-scroll" role="region" aria-label="Court rows" tabIndex={0}>
+    <div className="court-board" style={{ '--court-columns': Math.max(1, laneCount) } as CSSProperties}>
+    <section className="match-center-current" style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Current game</h3>
-      <div className="schedule-grid current-court-grid">
-        {lanes.map(lane => <div key={lane.index} role="region" aria-label={`Court ${lane.index + 1}`} style={{ minWidth: 0 }}>
+      <div className="schedule-grid court-row">
+        {lanes.map(lane => <div key={lane.index} role="region" aria-label={`Court ${courtNumber(lane.index)}`} style={{ minWidth: 0 }}>
           {lane.game ? <ScheduleGame props={gameProps} game={{ ...lane.game, displayCourt: lane.index }} sessionActions waitingReason={lane.explanation} />
             : <div style={{ padding: '14px 16px', borderBottom: `1px solid ${C.border}`, overflowWrap: 'anywhere' }}>
-              <h4 style={{ fontSize: 14, margin: '0 0 6px' }}>Court {lane.index + 1}</h4>
+              <h4 style={{ fontSize: 14, margin: '0 0 6px' }}>Court {courtNumber(lane.index)}</h4>
               <strong style={{ color: lane.status === 'Waiting' ? C.amber : C.green }}>{lane.status}</strong>
-              {lane.explanation && <p style={{ fontSize: 12 }}>{lane.explanation}</p>}
+              {lane.explanation && <p style={{ fontSize: 12, whiteSpace: 'pre-line' }}>{lane.explanation}</p>}
             </div>}
         </div>)}
       </div>
     </section>
-    {(nextGames.length > 0 || (upcomingSlot && upcomingSlot.courts.length < capacity)) && <section style={{ marginBottom: 18 }}>
+    {(nextGames.length > 0 || (upcomingSlot && upcomingSlot.courts.length < capacity)) && <section className="match-center-next" style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Next game</h3>
       {upcomingSlot && upcomingSlot.courts.length < capacity && <p role="status" style={{ color: C.amber, fontSize: 12 }}>Slot {upcomingSlot.slot}: fewer than four eligible players are available for every planned court. Current games remain on court.</p>}
-      <div className="schedule-grid">{nextGames.map(game => <ScheduleGame key={key(game.slot.slot, game.court)} props={gameProps} game={game} sessionActions waitingReason={waitingReason(game)} />)}</div>
+      <div className="schedule-grid court-row">{nextGames.map(game => <ScheduleGame key={key(game.slot.slot, game.court)} props={gameProps} game={game} sessionActions waitingReason={waitingReason(game)} />)}</div>
     </section>}
-    <ScheduleGrid {...gameProps} futureGames={futureGames} />
+    {futureGames.length > 0 && <details style={{ marginBottom: 18 }}>
+      <summary style={{ cursor: 'pointer', color: C.textDim }}>Future games ({futureGames.length})</summary>
+      {futureSlots.map(slot => (
+        <section key={slot} style={{ marginTop: 12 }}>
+          <h4 style={{ fontSize: 13, margin: '0 0 8px' }}>Slot {slot}</h4>
+          <div className="schedule-grid court-row">
+            {futureGames.filter(game => game.slot.slot === slot).map(game => (
+              <div key={game.court} style={{ gridColumn: game.court + 1 }}>
+                <ScheduleGame props={gameProps} game={game} />
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </details>}
+    </div>
+    </div>
+    <ScheduleGrid {...gameProps} futureGames={[]} />
   </div>;
 }

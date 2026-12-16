@@ -6,10 +6,10 @@ import OrganizerHandoff, { type TransferTarget } from './components/OrganizerHan
 import { buildOrganizerSetup, organizerSetupPatch, type OrganizerSetup } from './utils/organizerTransfer';
 import { createDeviceSessionBackup, persistDeviceSessionCopy, downloadDeviceSessionBackup, hasDeviceSessionBackup } from './utils/deviceSessionBackup';
 import QuarantinePanel from './components/QuarantinePanel';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sharedContentKey, useSharedSessionSync } from './hooks/useSharedSessionSync';
 import { loadQualityWeights, saveQualityWeights } from './utils/qualityPreferences';
-import { sharedGameId } from './utils/sharedSession';
+import { firstQueuedSharedGame, sharedGameId } from './utils/sharedSession';
 import { playerViewUrl } from './utils/playerView';
 import { newLiveEditConflicts } from './utils/liveEditValidation';
 import { MINIMUM_MATCHUP_QUALITY, type QualityWeights } from './utils/gameQuality';
@@ -17,7 +17,7 @@ import { normalizePlayerIdentities, sameSavedPlayer, uniqueRosterPlayers } from 
 import { playerMetadataPatch } from './utils/playerMetadataPatch';
 import type { Player, PlayerInGame } from './algorithm/types';
 import { extractState, generateSchedule, normalizeUnstartedMixedCourts, recomputeStats } from './algorithm/scheduler';
-import { C, DEFAULT_PLAYERS, FONT } from './constants';
+import { COURT_SETTINGS_BOX, COURT_NUMBER_FIELD, C, DEFAULT_PLAYERS, FONT } from './constants';
 import { usePlannerState } from './hooks/usePlannerState';
 import { useAdminAuth } from './hooks/useAdminAuth';
 import { usePlayerRoster } from './hooks/usePlayerRoster';
@@ -112,6 +112,7 @@ function BadmintonPlanner() {
   const { state, setField, patchState, recordUndo, restoreUndo } = usePlannerState();
   const publishingPlayerLink = useRef(false);
   const publicationEpoch = useRef(0);
+  const [editReason, setEditReason] = useState('');
   const [isPublishingPlayerLink, setIsPublishingPlayerLink] = useState(false);
   const publicationSnapshot = useRef<{ payload: SharePayload | null; status: string; source: string }>({ payload: null, status: 'loading', source: '' });
   useEffect(() => () => { ++publicationEpoch.current; }, []);
@@ -134,6 +135,7 @@ function BadmintonPlanner() {
     numCourts,
     extraCourt,
     courtOverrides,
+    courtNumbers,
     staggerMode,
     sessionStart,
     result,
@@ -183,6 +185,18 @@ function BadmintonPlanner() {
     suspendedPlayerNames,
   } = state;
 
+  const venueCourts = useMemo(() => {
+    const usedCourtNumbers = new Set(courtNumbers?.filter(number => Number.isSafeInteger(number) && number > 0));
+    return Array.from({ length: 5 }, (_, index) => {
+      const saved = courtNumbers?.[index];
+      if (saved && usedCourtNumbers.has(saved)) return saved;
+      let number = index + 1;
+      while (usedCourtNumbers.has(number)) number++;
+      usedCourtNumbers.add(number);
+      return number;
+    });
+  }, [courtNumbers]);
+  const courtNumber = useCallback((index: number) => venueCourts[index] ?? index + 1, [venueCourts]);
   const totalSlots = Math.floor(totalMinutes / gameMinutes);
   const minGames = result ? Math.min(...result.gamesPlayed) : 0;
   const maxGames = result ? Math.max(...result.gamesPlayed) : 0;
@@ -314,19 +328,21 @@ function BadmintonPlanner() {
     return {
       preferMixedTeams,
       qualityWeights,
+      projectedReleaseByPlayer: new Map(liveGames.flatMap(game =>
+        (game.players ?? []).map(name => [name, game.startedAt == null ? Infinity : game.startedAt + gameMinutes * 60_000] as const))),
       minimumMatchQuality: MINIMUM_MATCHUP_QUALITY,
       preferredPairs: indexPairs(preferredPairs),
       courtRestrictions: indexPairs(courtRestrictions),
     };
-  }, [preferMixedTeams, preferredPairs, courtRestrictions, qualityWeights]);
+  }, [preferMixedTeams, preferredPairs, courtRestrictions, qualityWeights, liveGames, gameMinutes]);
 
   const buildSharePayload = useCallback(
     () => buildSharePayloadUtil({ result: result ?? (isSharedSession ? { schedule: [] } : null), playersWithAvailability: getPlayersWithAvailability(), gameMinutes, numCourts, scores, isConfirmed,
-      settings: { totalMinutes, sessionStart, staggerMode, extraCourt, courtOverrides },
+      settings: { totalMinutes, sessionStart, staggerMode, extraCourt, courtOverrides, ...(courtNumbers?.length ? { courtNumbers } : {}) },
       runtime: { live: liveGames, completed: completedGames, suspended: suspendedPlayerNames, waitingClock },
       playedGames, historyEpoch, courtRestrictions, includeScoreDrafts: true,
     }),
-    [gameMinutes, getPlayersWithAvailability, isConfirmed, isSharedSession, numCourts, result, scores, totalMinutes, sessionStart, staggerMode, extraCourt, courtOverrides, liveGames, completedGames, suspendedPlayerNames, playedGames, historyEpoch, waitingClock, courtRestrictions]
+    [gameMinutes, getPlayersWithAvailability, isConfirmed, isSharedSession, numCourts, result, scores, totalMinutes, sessionStart, staggerMode, extraCourt, courtOverrides, courtNumbers, liveGames, completedGames, suspendedPlayerNames, playedGames, historyEpoch, waitingClock, courtRestrictions]
   );
 
   const parseScheduleText = useCallback((text: string) => parseScheduleTextUtil(text, players), [players]);
@@ -379,6 +395,7 @@ function BadmintonPlanner() {
 
   const {
     applyLiveGamesUpdate,
+    finishWithPreview,
     adjustCourtsAtSlot,
     blockedPlayerNames,
     changeSlot,
@@ -393,6 +410,7 @@ function BadmintonPlanner() {
     queueAdjustment,
     queuePromotionPrompt,
     resolveQueuePromotion,
+    leavePromotionCourtOpen,
     prepareQueuePromotionForOpenCourt,
     cancelQueuePromotion,
     setPlayerJoining,
@@ -416,6 +434,9 @@ function BadmintonPlanner() {
     scores,
     courtOverrides,
     courtRestrictions,
+    qualityWeights,
+    courtNumber,
+    eligiblePlayers: getPlayersWithAvailability(),
     isConfirmed,
     getCourtsPerSlot,
     regenerate: ({ targetFromSlot, overridePlayers, blockedForFirstSlot, overrideWinLoss, overrideScores, baseResult, forcedFirstSlot, courtOverrides: overrides, actualGames }) => doRegen(targetFromSlot, overridePlayers ?? null, blockedForFirstSlot ?? new Set(), overrideWinLoss ?? null, overrideScores ?? null, baseResult, forcedFirstSlot ?? null, overrides, actualGames),
@@ -455,6 +476,7 @@ function BadmintonPlanner() {
   const cancelOverwrite = useCallback(() => patchState({ pendingOverwrite: null }), []);
 
   const startSlotEdit = useCallback((slotNum: number) => {
+    setEditReason('');
     const s = result?.schedule.find(slot => slot.slot === slotNum);
     if (!s) return;
     patchState({
@@ -463,6 +485,7 @@ function BadmintonPlanner() {
         sitting: s.sitting.filter(p => !players.some(rosterPlayer => rosterPlayer.name === p.name && rosterPlayer.quarantined)).map(p => p.name),
       },
       editingSlot: slotNum,
+      sessionChangeNotice: null,
     });
   }, [result, players]);
 
@@ -519,7 +542,7 @@ function BadmintonPlanner() {
     const conflicts = newLiveEditConflicts(result, liveGames, editingSlot, editLayout.courts, players);
     if (conflicts.length) {
       liveQueueDebug('edit:blocked', { reason: 'player-busy-on-other-live-court', action: 'apply-and-regenerate', editingSlot, conflicts });
-      patchState({ sessionChangeNotice: conflicts.map(conflict => `${conflict.name} is still playing on Court ${(conflict.otherGame.displayCourt ?? conflict.otherGame.court) + 1}.`).join(' ') + ' Finish that game or choose an available player before applying this lineup.' });
+      patchState({ sessionChangeNotice: conflicts.map(conflict => `${conflict.name} is still playing on Court ${courtNumber(conflict.otherGame.displayCourt ?? conflict.otherGame.court)}.`).join(' ') + ' Finish that game or choose an available player before applying this lineup.' });
       return;
     }
     const quarantinedNames = new Set(players.filter(p => p.quarantined).map(p => p.name));
@@ -598,9 +621,9 @@ function BadmintonPlanner() {
         editLayout: null,
         copied: false,
       },
-      { targetLiveCount: liveGames.length, overrideResult: newResult },
+      { targetLiveCount: liveGames.length, overrideResult: newResult, manualEdit: 'apply-and-regenerate', manualEditReason: editReason },
     );
-  }, [applyLiveGamesUpdate, completedGames, computeSkill, courtRestrictions, editLayout, editingSlot, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, liveGames, players, result, scores, totalSlots, playedGames]);
+  }, [applyLiveGamesUpdate, completedGames, computeSkill, courtNumber, courtRestrictions, editLayout, editReason, editingSlot, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, liveGames, players, result, scores, totalSlots, playedGames]);
 
   const applySlotEditOnly = useCallback(() => {
     if (!editingSlot || !result || !editLayout) return;
@@ -613,7 +636,7 @@ function BadmintonPlanner() {
     const conflicts = newLiveEditConflicts(result, liveGames, editingSlot, editLayout.courts, players);
     if (conflicts.length) {
       liveQueueDebug('edit:blocked', { reason: 'player-busy-on-other-live-court', action: 'this-game-only', editingSlot, conflicts });
-      patchState({ sessionChangeNotice: conflicts.map(conflict => `${conflict.name} is still playing on Court ${(conflict.otherGame.displayCourt ?? conflict.otherGame.court) + 1}.`).join(' ') + ' Finish that game or choose an available player before applying this lineup.' });
+      patchState({ sessionChangeNotice: conflicts.map(conflict => `${conflict.name} is still playing on Court ${courtNumber(conflict.otherGame.displayCourt ?? conflict.otherGame.court)}.`).join(' ') + ' Finish that game or choose an available player before applying this lineup.' });
       return;
     }
     const quarantinedNames = new Set(players.filter(p => p.quarantined).map(p => p.name));
@@ -664,9 +687,9 @@ function BadmintonPlanner() {
         editLayout: null,
         copied: false,
       },
-      { targetLiveCount: liveGames.length, overrideResult: newResult, regenerate: false },
+      { targetLiveCount: liveGames.length, overrideResult: newResult, regenerate: false, manualEdit: 'this-game-only', manualEditReason: editReason },
     );
-  }, [applyLiveGamesUpdate, completedGames, courtRestrictions, editingSlot, editLayout, liveGames, players, result]);
+  }, [applyLiveGamesUpdate, completedGames, courtNumber, courtRestrictions, editingSlot, editLayout, editReason, liveGames, players, result]);
 
   const updateScore = useCallback((slot: number, courtIdx: number, aVal: string, bVal: string, teamA: string[], teamB: string[]) => {
     if (isGenerating) return;
@@ -711,8 +734,9 @@ function BadmintonPlanner() {
       completedRef,
     ];
     const targetLiveCount = Math.max(nextLiveGames.length, Math.min(liveCapacity, liveGames.length));
-    applyLiveGamesUpdate(nextLiveGames, slot, nextCompletedGames, { scores: nextScores, winLoss: nextWinLoss }, { targetLiveCount });
-  }, [isGenerating, applyLiveGamesUpdate, completedGames, isAdmin, isSharedSession, liveCapacity, liveGames, players, result, scores, updateScoreBase, winLoss, recordUndo]);
+    const lane = liveGames.find(game => gameMatches(game, slot, courtIdx))?.displayCourt ?? courtIdx;
+    finishWithPreview(nextLiveGames, slot, nextCompletedGames, lane, targetLiveCount, { scores: nextScores, winLoss: nextWinLoss });
+  }, [isGenerating, finishWithPreview, completedGames, isAdmin, isSharedSession, liveCapacity, liveGames, players, result, scores, updateScoreBase, winLoss, recordUndo]);
 
   const buildCopyText = useCallback(
     (mode: 'full' | 'games') => buildCopyTextUtil(result, { mode, extraCourt, numCourts, gameMinutes, sessionStart, totalSlots, players, scores }),
@@ -938,6 +962,7 @@ function BadmintonPlanner() {
       numCourts: decoded.numCourts,
       result: decoded.result.schedule.length ? decoded.result as PlannerResult : null,
       courtOverrides: decoded.courtOverrides,
+      courtNumbers: decoded.courtNumbers,
       courtRestrictions: decoded.courtRestrictions,
       fromSlot: 1,
       fromSlotCourts: 0,
@@ -958,7 +983,7 @@ function BadmintonPlanner() {
     });
     return buildSharePayloadUtil({ result: decoded.result as PlannerResult, playersWithAvailability: nextPlayers, gameMinutes: decoded.gameMinutes, numCourts: decoded.numCourts,
       scores: decoded.scores, isConfirmed: decoded.isConfirmed, playedGames: decoded.playedGames, historyEpoch: decoded.historyEpoch, courtRestrictions: decoded.courtRestrictions,
-      settings: { totalMinutes: decoded.totalMinutes, sessionStart: decoded.sessionStart, staggerMode: decoded.staggerMode, extraCourt: decoded.extraCourt, courtOverrides: decoded.courtOverrides },
+      settings: { totalMinutes: decoded.totalMinutes, sessionStart: decoded.sessionStart, staggerMode: decoded.staggerMode, extraCourt: decoded.extraCourt, courtOverrides: decoded.courtOverrides, ...(decoded.courtNumbers.length ? { courtNumbers: decoded.courtNumbers } : {}) },
       runtime: { live: decoded.liveGames, completed: decoded.completedGames, suspended: decoded.suspendedPlayerNames, waitingClock: nextWaitingClock },
       includeScoreDrafts: true,
     })!;
@@ -992,7 +1017,11 @@ function BadmintonPlanner() {
     if (sharedSync.status !== 'saved') { patchState({ sessionChangeNotice: 'Wait for the shared session to finish saving, or retry its connection, before changing game progress.' }); return; }
     // Bind the action to the card actually rendered, never a newer buffered lineup.
     const rendered = { ...payload, ...(!sharedSync.latest?.ids ? { ids: undefined } : {}), ...(!sharedSync.latest?.planId ? { planId: undefined } : {}) };
-    void sharedSync.performAction({ type, at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(rendered, slot, court), ...(displayCourt != null ? { displayCourt } : {}) });
+    const next = type === 'finish' ? firstQueuedSharedGame(rendered, liveGames, completedGames) : undefined;
+    void sharedSync.performAction({ type, at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(rendered, slot, court),
+      ...(type === 'finish' ? { expectedNextGameId: next ? sharedGameId(rendered, next.slot, next.court) : null } : {}),
+      ...(displayCourt != null ? { displayCourt } : {}),
+    });
   };
   const startSessionTimers = () => {
     if (!isAdmin || isGenerating || !liveGames.length) return;
@@ -1010,14 +1039,22 @@ function BadmintonPlanner() {
       gameIds: liveGames.map(game => sharedGameId(rendered, game.slot, game.court)),
     });
   };
-  const resolveSessionPromotion = (choice: 'lookahead' | 'substitute') => {
-    if (!sharedTarget) { resolveQueuePromotion(choice); return; }
+  const resolveSessionPromotion = (choice: 'lookahead' | 'substitute', court: number,
+    replacements: Array<{ replacee: string; replacer: string }> = []) => {
+    if (!sharedTarget) { resolveQueuePromotion(choice, replacements, court); return; }
     if (!queuePromotionPrompt || !sharedSync.latest) return;
-    const selected = choice === 'lookahead' ? queuePromotionPrompt.lookaheadGame : queuePromotionPrompt.prompt.firstGame;
+    const selected = choice === 'lookahead' ? queuePromotionPrompt.prompt.lookaheadGame : queuePromotionPrompt.prompt.firstGame;
     if (!selected) return;
-    void sharedSync.performAction({ type: 'start', at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(sharedSync.latest, selected.slot, selected.court),
-      displayCourt: queuePromotionPrompt.prompt.completedCourt - 1,
-      ...(choice === 'substitute' ? { replacements: queuePromotionPrompt.prompt.replacements.map(({ replacee, replacer }) => ({ replacee, replacer })) } : {}),
+    const latest = sharedSync.latest;
+    const courtIndex = selected.court - 1;
+    const lineup = latest.slots.find(slot => slot.s === selected.slot)?.c[courtIndex]?.flat().map(index => latest.p[index]?.[0]);
+    if (JSON.stringify(lineup) !== JSON.stringify(selected.players)) {
+      patchState({ queuePromotionPrompt: null, sessionChangeNotice: 'That lineup changed on another device. Review the updated queue before starting it.' });
+      return;
+    }
+    void sharedSync.performAction({ type: 'start', at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(latest, selected.slot, courtIndex),
+      displayCourt: court - 1,
+      ...(choice === 'substitute' ? { replacements } : {}),
     }).then(saved => { if (saved) patchState({ queuePromotionPrompt: null }); });
   };
 
@@ -1093,12 +1130,28 @@ function BadmintonPlanner() {
   const waitingRows = isAdmin && result ? waitingPlayerStatuses({ players, result, liveGames, completedGames, staggerMode, suspendedPlayerNames })
     .map(({ player, key, status }) => ({ key, name: player.name, status, since: waitingClock?.since[key],
       slotsWaited: slotsWaited[player.name] ?? 0, gamesPlayed: playedCountsById.get(key) ?? 0 })) : [];
+  const addVenueCourt = (slot: number, value: string) => {
+    const number = value.trim() ? Number(value) : courtNumber(liveCapacity);
+    const activeLanes = liveGames.map(game => game.displayCourt ?? game.court);
+    if (!Number.isSafeInteger(number) || number <= 0 || venueCourts.slice(0, liveCapacity).includes(number)
+      || activeLanes.some(index => index === liveCapacity ? courtNumber(index) !== number : courtNumber(index) === number)) {
+      patchState({ sessionChangeNotice: 'Enter a positive court number that is different from the other open courts.' });
+      return;
+    }
+    const numbers = venueCourts.slice(0, liveCapacity + 1);
+    numbers[liveCapacity] = number;
+    if (value.trim()) patchState({ courtNumbers: numbers });
+    adjustCourtsAtSlot(slot, 1);
+  };
   const liveBoard = result && <LiveSessionBoard
     result={result}
     players={players}
     scores={scores}
     editingSlot={editingSlot}
     editLayout={editLayout}
+    editNotice={editingSlot ? sessionChangeNotice : null}
+    editReason={editReason}
+    onEditReasonChange={setEditReason}
     isAdmin={isAdmin}
     scheduleRef={scheduleRef}
     minGames={minGames}
@@ -1114,6 +1167,8 @@ function BadmintonPlanner() {
     playedGames={playedGames} completedGames={completedGames}
     onToggleLive={toggleSessionGame}
     onAdjustCourts={adjustCourtsAtSlot}
+    courtNumber={courtNumber}
+    onAddVenueCourt={sharedTarget && !isAdmin ? undefined : addVenueCourt}
     onReshuffleFromCourt={isGenerating || (sharedTarget && !isAdmin) ? undefined : reshuffleFromCourt}
     blockedPlayerNames={blockedPlayerNames}
     fromSlot={changeSlot}
@@ -1123,6 +1178,7 @@ function BadmintonPlanner() {
     queueAdjustment={queueAdjustment}
     staggerMode={staggerMode}
     onStartSessionTimers={startSessionTimers}
+    onReviewQueuedGame={isAdmin ? court => prepareQueuePromotionForOpenCourt(undefined, court) : undefined}
     sessionTimersDisabled={isGenerating || Boolean(sharedTarget && sharedSync.status !== 'saved')}
     courtRestrictions={courtRestrictions}
     preferredQualityPairs={preferredPairs}
@@ -1133,12 +1189,12 @@ function BadmintonPlanner() {
 
   return (
     <div style={{ background: C.bg, minHeight: '100vh', color: C.text, fontFamily: FONT, padding: '24px 16px' }}>
-      <div style={{ maxWidth: 780, margin: '0 auto' }}>
+      <div className={selectedTab === 'live' ? 'planner-wide' : undefined} style={selectedTab === 'live' ? undefined : { maxWidth: 780, margin: '0 auto' }}>
         {showPinPrompt && <PinPromptModal pinInput={pinInput} pinError={pinError} setPinInput={value => patchState({ pinInput: value, pinError: false })} submitPin={submitPin} close={() => patchState({ showPinPrompt: false, pinInput: '', pinError: false })} />}
         {showSavePlan && <SavePlanModal needsPin={Boolean(window.ADMIN_PIN && !isAdmin)} pinInput={pinInput} pinError={pinError} setPinInput={value => patchState({ pinInput: value, pinError: false })} submitPin={submitPin} saveTag={saveTag} setSaveTag={value => patchState({ saveTag: value })} savePlan={savePlan} canUpdate={loadedPlanId != null && savedPlans.some(p => p.id === loadedPlanId)} savedPlans={savedPlans} isSharedSession={isSharedSession} close={() => patchState({ showSavePlan: false, pinInput: '', pinError: false })} />}
         {showShareModal && <ShareLinkModal copiedShareUrl={copiedShareUrl} sharedUrl={sharedUrl} shareIsUpdate={shareIsUpdate} hasExisting={isFirebaseConfigured() ? !!shareId : !!(shareId && shareToken)} copyShareUrl={copyShareUrl} copyOrganizerUrl={url => copyText(url)} publicationStatus={sharedSync.status === 'loading' ? 'connecting' : sharedSync.status === 'saving' ? 'pending' : sharedSync.status === 'saved' ? sharedSync.hasPendingChanges ? 'pending' : 'live' : 'paused'} newShareLink={() => shareLink(true)} close={() => patchState({ showShareModal: false })} />}
         {showImport && <ImportModal importText={importText} importError={importError} setImportText={value => patchState({ importText: value, importError: '' })} importSchedule={importSchedule} close={() => patchState({ showImport: false, importText: '', importError: '' })} />}
-        {queuePromotionPrompt && <QueuePromotionModal prompt={queuePromotionPrompt.prompt} onUseLookahead={() => resolveSessionPromotion('lookahead')} onSubstitute={() => resolveSessionPromotion('substitute')} onCancel={cancelQueuePromotion} />}
+        {queuePromotionPrompt && <QueuePromotionModal key={queuePromotionPrompt.flowId} prompt={queuePromotionPrompt.prompt} courtNumber={courtNumber} onUseLookahead={court => resolveSessionPromotion('lookahead', court)} onSubstitute={(replacements, court) => resolveSessionPromotion('substitute', court, replacements)} onCancel={cancelQueuePromotion} onLeaveOpen={sharedTarget ? cancelQueuePromotion : leavePromotionCourtOpen} />}
         {pendingSharedUndo && <div role="alertdialog" aria-label="Undo Finish" style={{ position: 'fixed', inset: 0, zIndex: 100, background: '#000b', display: 'grid', placeItems: 'center' }}><div style={{ background: C.card, padding: 24, borderRadius: 12, maxWidth: 420 }}>
           <h2>Undo Finish?</h2><p>This also stops the replacement game that was started. Confirm only if that replacement game has not actually begun play. If it has already finished or changed, undo will be blocked.</p>
           <button onClick={() => { void sharedSync.performAction({ type: 'undo', at: Date.now(), id: crypto.randomUUID(), target: pendingSharedUndo, confirmDependents: true }); setPendingSharedUndo(null); }} style={{ minHeight: 48 }}>Undo Finish and stop replacement</button>
@@ -1291,6 +1347,32 @@ function BadmintonPlanner() {
           patchState={patchState}
         />
 
+        {selectedTab === 'setup' && (!sharedTarget || isAdmin) && (
+          <form key={JSON.stringify(courtNumbers)} style={{ marginBottom: 16 }} onSubmit={event => {
+            event.preventDefault();
+            const values: number[] = [];
+            new FormData(event.currentTarget).forEach(value => values.push(Number(value)));
+            if (values.some(value => !Number.isSafeInteger(value) || value <= 0) || new Set(values).size !== values.length) {
+              patchState({ sessionChangeNotice: 'Enter a different positive number for each court.' });
+              return;
+            }
+            patchState({ courtNumbers: values, sessionChangeNotice: 'Venue court numbers saved.' });
+          }}>
+            <fieldset style={{ ...COURT_SETTINGS_BOX, margin: 0 }}>
+              <legend style={{ padding: '0 6px', color: C.text, fontSize: 13, fontWeight: 700 }}>Venue court numbers</legend>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 10 }}>
+              {venueCourts.slice(0, Math.min(5, Math.max(numCourts + Number(extraCourt.enabled), liveCapacity))).map((number, index) => (
+                <label key={index} style={{ display: 'grid', gap: 4, color: C.textDim, fontSize: 12 }}>
+                  {index >= numCourts && extraCourt.enabled ? 'Extra court' : `Court position ${index + 1}`}
+                  <input name={`court-${index}`} type="number" min="1" step="1" required defaultValue={number} style={COURT_NUMBER_FIELD} />
+                </label>
+              ))}
+              <button type="submit" style={{ background: C.accentDim, color: '#fff', border: `1px solid ${C.accentDim}`, borderRadius: 6, minHeight: 34, padding: '6px 12px', fontFamily: FONT, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Save court numbers</button>
+              </div>
+            </fieldset>
+          </form>
+        )}
+
         {selectedTab === 'setup' && isAdmin && !isGenerating && (
           <CourtRestrictionsPanel players={uniqueRosterPlayers([...players, ...playerHistory])} rules={courtRestrictions}
             onChange={rules => patchState({
@@ -1410,10 +1492,10 @@ function BadmintonPlanner() {
           />
         )}
 
-        {selectedTab === 'setup' && liveBoard}
         </>
         )}
       </div>
+      {selectedTab === 'setup' && liveBoard && <div className="planner-wide">{liveBoard}</div>}
     </div>
   );
 }

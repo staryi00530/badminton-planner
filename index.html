@@ -18,8 +18,37 @@
     .slot-court { padding: 8px 10px; }
     .slot-court-action { padding: 2px 8px; min-height: 32px; font-size: 10px; }
     .slot-court-action-live { padding: 10px 18px; min-height: 48px; font-size: 16px; }
-    .slot-team-player { font-size: 15px; }
-    .current-court-grid > :only-child { grid-column: 1 / -1; }
+    .slot-lineup, .slot-team { display: grid; gap: 4px; }
+    .slot-team + .slot-team { border-top: 1px solid; padding-top: 4px; }
+    .slot-team-player { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; font-size: 15px; font-weight: 600; }
+    .slot-team-player span { overflow-wrap: anywhere; }
+    .slot-team-player button { flex-shrink: 0; }
+    .planner-wide { max-width: 1440px; margin: 0 auto; }
+    .court-board-scroll { overflow-x: auto; }
+    .court-board {
+      min-width: calc(var(--court-columns) * 224px);
+      --match-card: #1b222b; --match-lineup: transparent; --match-stripe: 0px;
+      --match-border: #344251; --match-label: #b8c5d2; --match-name: #f1f5f9;
+      --match-action: #bef264; --match-live: #fb7185; --match-on-accent: #101419;
+      background: #101419; color: var(--match-name); border-radius: 10px;
+    }
+    .match-center-next { --match-card: #151c24; }
+    .court-board .match-lineup { padding-inline: 0; }
+    .match-game-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .court-board .slot-court-action { border-color: currentColor !important; }
+    .court-board .match-lineup[data-live="true"] .slot-court-action { border-color: var(--match-live) !important; }
+    .court-board .match-lineup[data-ready="true"] .slot-court-action {
+      background: var(--match-action) !important; color: var(--match-on-accent) !important;
+      border-color: var(--match-action) !important;
+    }
+    .court-board .slot-team + .slot-team { border-color: var(--match-border) !important; }
+    .schedule-grid.court-row { display: grid; grid-template-columns: repeat(var(--court-columns), minmax(0, 1fr)); gap: 10px; }
+    .court-row .slot-card { height: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+    .slot-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .court-row .slot-card-header { display: grid; grid-template-rows: auto minmax(36px, auto); justify-content: stretch; align-items: center; }
+    .court-row .slot-card-header-controls button { flex-shrink: 0; }
+    .court-row .slot-score-row { flex-wrap: wrap; }
+    .court-row .slot-card select { max-width: 100%; }
     .action-buttons { display: flex; gap: 8px; margin-bottom: 24px; }
     .player-tracker { margin-top: 10px; padding-top: 10px; display: flex; justify-content: space-around; flex-wrap: wrap; gap: 8px; }
     .stats-grid { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -32,24 +61,12 @@
       .stat-item { flex: 1 1 100%; }
       .avail-buttons { flex-wrap: wrap; }
     }
-    @media (min-width: 360px) {
-      .schedule-grid.current-court-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    @media (min-width: 360px) and (max-width: 600px) {
-      .current-court-grid .slot-card { padding: 8px; overflow-wrap: anywhere; }
-      .current-court-grid .slot-court { padding: 6px; }
-      .current-court-grid .slot-card-header,
-      .current-court-grid .slot-card-header-controls,
-      .current-court-grid .slot-edit-team,
-      .current-court-grid .slot-score-row { flex-wrap: wrap; }
-      .current-court-grid .slot-court-action-live { padding: 6px 10px; min-height: 44px; font-size: 13px; }
-      .current-court-grid .slot-edit-team,
-      .current-court-grid .slot-edit-sitting > span,
-      .current-court-grid .slot-card select { max-width: 100%; }
-      .current-court-grid .slot-team { display: grid; gap: 2px; width: 100%; }
-      .current-court-grid .slot-team-player { display: flex; justify-content: space-between; align-items: center; min-width: 0; font-size: 12px; text-align: left; }
-      .current-court-grid .slot-team-player button { flex-shrink: 0; }
-      .current-court-grid .slot-team-separator { display: none; }
+    @media (max-width: 600px) {
+      .court-row .slot-card { padding: 8px; }
+      .court-row .slot-court { padding: 6px; }
+      .court-row .slot-edit-team { flex-wrap: wrap; }
+      .court-row .slot-court-action-live { padding: 6px 10px; min-height: 44px; font-size: 13px; }
+      .court-row .slot-team-player { font-size: 12px; }
     }
   </style>
   <script>

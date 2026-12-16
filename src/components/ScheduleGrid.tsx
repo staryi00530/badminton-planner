@@ -14,6 +14,9 @@ export interface ScheduleGridProps {
   scores: ScoresMap;
   editingSlot: number | null;
   editLayout: EditLayout | null;
+  editNotice?: string | null;
+  editReason?: string;
+  onEditReasonChange?: (reason: string) => void;
   isAdmin: boolean;
   scheduleRef: RefObject<HTMLDivElement>;
   minGames: number;
@@ -27,6 +30,7 @@ export interface ScheduleGridProps {
   updateScore: (slot: number, court: number, a: string, b: string, teamA: string[], teamB: string[]) => void;
   liveGames?: GameRef[];
   completedGames?: GameRef[];
+  courtNumber?: (index: number) => number;
   onToggleLive?: (slot: number, court: number, displayCourt?: number) => void;
   onAdjustCourts?: (slot: number, delta: number) => void;
   onReshuffleFromCourt?: (slot: number, court: number) => void;
@@ -58,6 +62,9 @@ export function ScheduleGame({ props, game, sessionActions = false, waitingReaso
     scores={props.scores}
     editing={props.editingSlot === slot.slot}
     editLayout={props.editingSlot === slot.slot ? props.editLayout : null}
+    editNotice={props.editNotice}
+    editReason={props.editReason}
+    onEditReasonChange={props.onEditReasonChange}
     isAdmin={props.isAdmin}
     slotTime={props.slotTime}
     startSlotEdit={props.startSlotEdit}
@@ -76,6 +83,9 @@ export function ScheduleGame({ props, game, sessionActions = false, waitingReaso
     visibleCourtIndexes={[court]}
     compactGameView={true}
     displayCourt={displayCourt}
+    courtNumber={props.courtNumber}
+    openCourtIndexes={sessionActions ? Array.from({ length: props.liveCapacity ?? 0 }, (_, index) => index)
+      .filter(index => !props.liveGames?.some(game => (game.displayCourt ?? game.court) === index)) : undefined}
     sessionActions={sessionActions}
     waitingReason={waitingReason}
     reshuffleCourt={props.onReshuffleFromCourt && props.reshuffleGameKeys?.has(`${slot.slot}:${court}`) ? court : undefined}

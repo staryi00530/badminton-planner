@@ -297,6 +297,16 @@ describe('BadmintonPlanner live game flow', () => {
       await user.selectOptions(within(firstLane).getAllByRole('combobox')[0]!, 'P9');
       await user.click(within(firstLane).getByRole('button', { name: 'This game only' }));
       expect(firstLane).toHaveTextContent('P9');
+      const edit = JSON.parse(exportLiveQueueLogs()).logs.findLast((entry: { label: string }) => entry.label === 'edit:applied');
+      expect(edit?.details).toMatchObject({
+        mode: 'this-game-only', slot: 1,
+        courts: [expect.objectContaining({
+          court: 1,
+          before: { teamA: ['P1', 'P2'], teamB: ['P3', 'P4'] },
+          after: { teamA: ['P9', 'P2'], teamB: ['P3', 'P4'] },
+        })],
+      });
+
       expect(sectionFor('Next game')).toHaveTextContent('P9 ⏳');
 
       await user.click(undo());
@@ -820,6 +830,27 @@ describe('BadmintonPlanner live game flow', () => {
     } finally {clock.mockRestore();}
   });
 
+  it('uses venue court numbers from Setup and labels an added court', async () => {
+    const user = userEvent.setup();
+    render(<BadmintonPlanner />);
+    await user.click(screen.getByRole('button', { name: 'Setup' }));
+    const first = screen.getByLabelText('Court position 1');
+    const second = screen.getByLabelText('Court position 2');
+    await user.clear(first);
+    await user.type(first, '4');
+    await user.clear(second);
+    await user.type(second, '5');
+    await user.click(screen.getByRole('button', { name: 'Save court numbers' }));
+    await user.click(screen.getByRole('button', { name: 'Live session' }));
+    const current = within(sectionFor('Current game'));
+    expect(current.getByRole('region', { name: 'Court 4' })).toBeInTheDocument();
+    expect(current.getByRole('region', { name: 'Court 5' })).toBeInTheDocument();
+    await user.type(screen.getByLabelText('New court number'), '2');
+    await user.click(screen.getByRole('button', { name: 'Add court' }));
+    expect(current.getByRole('region', { name: 'Court 2' })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('bp-court-numbers')!)).toEqual([4, 5, 2]);
+  });
+
   it('reshuffles from the selected slot and keeps earlier slots and the live court', async () => {
     const user = userEvent.setup();
     render(<BadmintonPlanner />);
@@ -846,7 +877,8 @@ describe('BadmintonPlanner live game flow', () => {
     await user.click(within(current).getAllByRole('button', { name: 'Start game' })[0]!);
     const before = JSON.parse(localStorage.getItem('bp-result')!);
     const live = JSON.parse(localStorage.getItem('bp-live-games')!);
-    await user.click(screen.getByRole('button', { name: 'Reshuffle onwards from court 2 in slot 1' }));
+    const courtCard = within(current).getByRole('region', { name: 'Court 2' });
+    await user.click(within(courtCard).getByRole('button', { name: 'Reshuffle onwards from court 2 in slot 1' }));
     expect(screen.getByRole('status', { name: 'Session change' })).toHaveTextContent(/from Court 2 in slot 1/);
     const after = JSON.parse(localStorage.getItem('bp-result')!);
     expect(after.schedule[0].courts[0]).toEqual(before.schedule[0].courts[0]);
@@ -1522,6 +1554,41 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.getByRole('button', { name: 'Re-roll' })).toBeVisible();
   });
 
+  it('starts a ready lineup on the selected open court', async () => {
+    const user = userEvent.setup();
+    render(<BadmintonPlanner />);
+    const current = sectionFor('Current game');
+    const firstCourt = within(current).getByRole('region', { name: 'Court 1' });
+    await user.selectOptions(within(firstCourt).getByLabelText('Court number for slot 1 game 1'), '1');
+    await user.click(within(firstCourt).getByRole('button', { name: 'Start game' }));
+    const secondCourt = within(current).getByRole('region', { name: 'Court 2' });
+    expect(secondCourt).toHaveTextContent('● LIVE');
+    expect(secondCourt).toHaveTextContent('P1');
+  });
+
+  it('starts the advertised lineup and preserves the other queued games', async () => {
+    const user = userEvent.setup();
+    const players = Array.from({ length: 16 }, (_, index) => makePlayer(`P${index + 1}`));
+    localStorage.setItem('bp-players', JSON.stringify(players));
+    localStorage.setItem('bp-result', JSON.stringify({ schedule: [
+      makeSlot(1, [['P1', 'P2', 'P3', 'P4'], ['P5', 'P6', 'P7', 'P8']], []),
+      makeSlot(2, [['P9', 'P10', 'P11', 'P12'], ['P13', 'P14', 'P15', 'P16']], []),
+    ], gamesPlayed: players.map(() => 1), preserveLineups: true }));
+    render(<BadmintonPlanner />);
+
+    await startNextVisibleGame(user);
+    await startNextVisibleGame(user);
+    const preview = sectionFor('Next game');
+    expect(preview).toHaveTextContent('P9');
+    const scheduleBefore = JSON.parse(localStorage.getItem('bp-result')!).schedule;
+    await user.click(within(sectionFor('Current game')).getAllByText('Finish game')[0]!);
+
+    expect(sectionFor('Current game')).toHaveTextContent('P9');
+    expect(sectionFor('Current game')).toHaveTextContent('P12');
+    expect(sectionFor('Next game')).toHaveTextContent('P13');
+    expect(JSON.parse(localStorage.getItem('bp-result')!).schedule).toEqual(scheduleBefore);
+  });
+
   it('promotes the first queued game with a substitution when its player is still live', async () => {
     const user = userEvent.setup();
     render(<BadmintonPlanner />);
@@ -1529,6 +1596,8 @@ describe('BadmintonPlanner live game flow', () => {
     await startNextVisibleGame(user);
     await startNextVisibleGame(user);
     await user.click(required(within(sectionFor('Current game')).getAllByText('Finish game')[0]));
+    const substitute = (screen.getByRole('combobox', { name: /^Substitute for/ }) as HTMLSelectElement).value;
+    expect(substitute).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Substitute unavailable players' }));
 
     await waitFor(() => {
@@ -1541,7 +1610,7 @@ describe('BadmintonPlanner live game flow', () => {
       expect(currentSection).toHaveTextContent('P1');
       expect(currentSection).toHaveTextContent('P9');
       expect(currentSection).toHaveTextContent('P10');
-      expect(currentSection).toHaveTextContent('P3');
+      expect(currentSection).toHaveTextContent(substitute);
       expect(current.getAllByText('● LIVE')).toHaveLength(2);
     });
   });
@@ -1705,7 +1774,7 @@ describe('BadmintonPlanner live game flow', () => {
     await user.click(within(sectionFor('Current game')).getAllByTitle('Edit who plays in this slot')[0]!);
     await user.selectOptions(screen.getAllByRole('combobox')[0]!,'P5');
     await user.click(within(sectionFor('Current game')).getAllByRole('button',{name:command})[0]!);
-    expect(screen.getByText(/P5 is still playing on Court 2/)).toBeInTheDocument();
+    expect(within(sectionFor('Current game')).getByRole('alert')).toHaveTextContent(/P5 is still playing on Court 2/);
     expect(generate).not.toHaveBeenCalled();
     expect(localStorage.getItem('bp-result')).toBe(beforeResult);
     expect(localStorage.getItem('bp-live-games')).toBe(beforeLives);

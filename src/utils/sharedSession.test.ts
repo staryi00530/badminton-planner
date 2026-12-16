@@ -34,6 +34,18 @@ describe('shared session transactions', () => {
     expect(next.runtime?.live).toEqual([base.runtime?.live?.[1]]);
   });
 
+  it('rejects a Finish when another device changed the advertised next lineup', () => {
+    const base = session();
+    const finish = { type: 'finish' as const, id: 'finish', gameId: sharedGameId(base, 1, 0),
+      expectedNextGameId: sharedGameId(base, 2, 0) };
+    const edited = structuredClone(base);
+    edited.slots[1]!.c[0] = [[9, 8], [10, 11]];
+    expect(applySharedAction(edited, finish)).toBeNull();
+    expect(applySharedAction(base, finish)?.runtime?.live).toContainEqual(expect.objectContaining({
+      slot: 2, court: 0, displayCourt: 0, players: ['P8', 'P9', 'P10', 'P11'],
+    }));
+  });
+
   it('tracks waiting through session start, promotion, unrelated Finish and guarded Undo', () => {
     const base = session();
     base.slots.push({ ...base.slots[0]!, s: 3 });

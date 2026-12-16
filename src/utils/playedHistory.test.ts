@@ -101,6 +101,11 @@ it('deduplicates renumbered courts, preserves distinct plans and resets event wa
  const waiting={...game,id:'wait',planId:'p0',waitingIds:['A'],teamA:[game.teamB[0],game.teamB[1]] as typeof game.teamA,teamB:[{id:'E',name:'E',gender:'M' as const},{id:'F',name:'F',gender:'F' as const}] as typeof game.teamB};
  expect(historyGamesWaited([waiting,game],players).A).toBe(0);
 });
+it('keeps a separately started replay of the same quartet in the same slot', () => {
+ const game = makePlayedGame(result, players, { slot: 1, court: 0, startedAt: 100 }, {}, [], 150)!;
+ const replay = { ...game, id: 'replay', court: 1, startedAt: 200, completedAt: 250 };
+ expect(mergePlayedGames([game], [replay])).toEqual([game, replay]);
+});
 it('matches legacy fallback IDs to returned permanent identities without changing snapshots',()=>{
  const game=makePlayedGame({...result,planId:undefined},players.map(p=>({...p,id:undefined})),{slot:1,court:0},{},[],1)!;
  const renamed=players.map(p=>p.name==='A'?{...p,name:'Renamed',aliases:['A']}:p);

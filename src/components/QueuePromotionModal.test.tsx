@@ -29,6 +29,18 @@ describe('QueuePromotionModal', () => {
     expect(onUseLookahead).toHaveBeenCalledOnce();
   });
 
+  it('sends the operator-selected substitute and physical court', async () => {
+    const user = userEvent.setup();
+    const onSubstitute = vi.fn();
+    render(<QueuePromotionModal prompt={{ ...prompt, openCourts: [1, 3], replacementOptions: { E: ['Mindy', 'Sam'] } }}
+      onUseLookahead={vi.fn()} onSubstitute={onSubstitute} onCancel={vi.fn()} />);
+
+    await user.selectOptions(screen.getByLabelText('Substitute for E'), 'Sam');
+    await user.selectOptions(screen.getByLabelText('Court number'), '3');
+    await user.click(screen.getByRole('button', { name: 'Substitute unavailable players' }));
+    expect(onSubstitute).toHaveBeenCalledWith([{ replacee: 'E', replacer: 'Sam' }], 3);
+  });
+
   it('only offers substitution when there is no playable one-game lookahead', () => {
     render(<QueuePromotionModal prompt={{ ...prompt, lookaheadGame: null }} onUseLookahead={vi.fn()} onSubstitute={vi.fn()} onCancel={vi.fn()} />);
 

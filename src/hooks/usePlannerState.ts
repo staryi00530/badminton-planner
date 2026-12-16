@@ -5,7 +5,7 @@ import type { PlannerPersistedState, PlannerState } from '../types';
 import { captureUndoSnapshot, EMPTY_QUEUE_STATE } from '../utils/undoSnapshot';
 import { plannerStorageKey, seedBetaPlannerStorage } from '../utils/plannerStorage';
 import { normalizePlayerIdentities, uniqueRosterPlayers } from '../utils/playerIdentity';
-import { makePlayedGame, mergePlayedGames, migratePlayedGames } from '../utils/playedHistory';
+import { makePlayedGame, mergePlayedGames, migratePlayedGames, samePlayedGame } from '../utils/playedHistory';
 
 const STORAGE_KEYS = {
   waitingClock: 'bp-waiting-clock',
@@ -18,6 +18,7 @@ const STORAGE_KEYS = {
   numCourts: 'bp-numCourts',
   extraCourt: 'bp-extraCourt',
   courtOverrides: 'bp-courtOverrides',
+  courtNumbers: 'bp-court-numbers',
   staggerMode: 'bp-staggerMode',
   sessionStart: 'bp-sessionStart',
   result: 'bp-result',
@@ -98,6 +99,7 @@ function createInitialState(): PlannerState {
     gameMinutes: loadState(STORAGE_KEYS.gameMinutes, DEFAULT_GAME_MINUTES),
     numCourts: loadState(STORAGE_KEYS.numCourts, 1),
     extraCourt: loadState(STORAGE_KEYS.extraCourt, { enabled: false, startMin: 60, durationMin: 90 }),
+    courtNumbers: loadState(STORAGE_KEYS.courtNumbers, []),
     courtOverrides: loadState(STORAGE_KEYS.courtOverrides, {}),
     staggerMode: loadState(STORAGE_KEYS.staggerMode, 'none'),
     sessionStart: loadState(STORAGE_KEYS.sessionStart, ''),
@@ -168,13 +170,11 @@ function plannerReducer(state: PlannerState, action: PlannerAction): PlannerStat
       const finalize = (value: PlannerState) => ({ ...value, waitingClock: action.value.waitingClock !== undefined ? action.value.waitingClock : reconcileWaitingClock(state.waitingClock, state, value, Date.now(), { reset: value.historyEpoch !== state.historyEpoch }) });
       if (action.value.playedGames !== undefined) return finalize(next);
       let history = migratePlayedGames(state.result, state.players, state.completedGames, state.scores, state.playedGames);
-      const identity = (record: NonNullable<ReturnType<typeof makePlayedGame>>) => JSON.stringify([record.planId, record.slot, [...record.teamA, ...record.teamB].map(p => p.id).sort()]);
-      const oldCompletions = new Set(history.map(identity));
       for (const ref of next.completedGames) {
         const record = makePlayedGame(next.result, next.players, ref, next.scores, state.liveGames);
         if (!record) continue;
-        const existing = history.find(game => identity(game) === identity(record));
-        if (!oldCompletions.has(identity(record))) history = mergePlayedGames(history, [record]);
+        const existing = history.find(game => samePlayedGame(game, record));
+        if (!existing) history = mergePlayedGames(history, [record]);
         else if (existing && action.value.scores !== undefined) history = history.map(game => game === existing ? { ...game, ...(record.score ? { score: record.score } : {}) } : game);
       }
       return finalize({ ...next, playedGames: history });
@@ -200,6 +200,7 @@ export function usePlannerState() {
       numCourts: state.numCourts,
       extraCourt: state.extraCourt,
       courtOverrides: state.courtOverrides,
+      courtNumbers: state.courtNumbers,
       staggerMode: state.staggerMode,
       sessionStart: state.sessionStart,
       result: state.result,
@@ -220,7 +221,7 @@ export function usePlannerState() {
     // device's own local copy — don't let it overwrite the personal schedule other tabs/
     // future visits would otherwise load. Settings unrelated to "whose schedule is this"
     // (player bank, saved plans, win/loss) still persist normally.
-    const liveSessionExempt = new Set(['players', 'result', 'scores', 'isConfirmed', 'activeTab', 'courtOverrides', 'liveGames', 'completedGames', 'suspendedPlayerNames', 'totalMinutes', 'gameMinutes', 'numCourts', 'extraCourt', 'staggerMode', 'sessionStart', 'preferMixedTeams', 'preferredPairs', 'courtRestrictions', 'playedGames', 'historyEpoch', 'waitingClock']);
+    const liveSessionExempt = new Set(['players', 'result', 'scores', 'isConfirmed', 'activeTab', 'courtOverrides', 'courtNumbers', 'liveGames', 'completedGames', 'suspendedPlayerNames', 'totalMinutes', 'gameMinutes', 'numCourts', 'extraCourt', 'staggerMode', 'sessionStart', 'preferMixedTeams', 'preferredPairs', 'courtRestrictions', 'playedGames', 'historyEpoch', 'waitingClock']);
 
     for (const [key, storageKey] of Object.entries(STORAGE_KEYS)) {
       const openingShare = new URLSearchParams(window.location.search).has('share') || window.location.hash.startsWith('#share=');
@@ -243,6 +244,7 @@ export function usePlannerState() {
     state.numCourts,
     state.extraCourt,
     state.courtOverrides,
+    state.courtNumbers,
     state.staggerMode,
     state.sessionStart,
     state.result,
