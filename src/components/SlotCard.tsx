@@ -1,5 +1,6 @@
 import AnnounceNameButton from './AnnounceNameButton';
 import { C, COURT_BG, COURT_COLORS, FONT } from '../constants';
+import { field } from '../theme';
 import CourtElapsedTime from './CourtElapsedTime';
 import GameQualityBreakdown, { type GameQualityAssessment } from './GameQualityBreakdown';
 import { useState, type CSSProperties } from 'react';
@@ -187,9 +188,9 @@ export default function SlotCard({
                 ))}
               </div>
             )}
-            {onEditReasonChange && <label style={{ display: 'block', fontSize: 12, marginTop: 8 }}>
+            {onEditReasonChange && <label style={{ display: 'grid', gap: 4, color: C.textDim, fontSize: 12, marginTop: 8 }}>
               Edit reason (optional)
-              <select value={editReason ?? ''} onChange={event => onEditReasonChange(event.target.value)}>
+              <select style={field} value={editReason ?? ''} onChange={event => onEditReasonChange(event.target.value)}>
                 <option value="">No reason selected</option>
                 <option value="Better matchup">Better matchup</option>
                 <option value="Player request">Player request</option>
