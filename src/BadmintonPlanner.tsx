@@ -17,7 +17,8 @@ import { normalizePlayerIdentities, sameSavedPlayer, uniqueRosterPlayers } from 
 import { playerMetadataPatch } from './utils/playerMetadataPatch';
 import type { Player, PlayerInGame } from './algorithm/types';
 import { extractState, generateSchedule, normalizeUnstartedMixedCourts, recomputeStats } from './algorithm/scheduler';
-import { COURT_SETTINGS_BOX, COURT_NUMBER_FIELD, C, DEFAULT_PLAYERS, FONT } from './constants';
+import { C, DEFAULT_PLAYERS, FONT } from './constants';
+import { courtNumberField, primaryButton, settingsBox } from './theme';
 import { usePlannerState } from './hooks/usePlannerState';
 import { useAdminAuth } from './hooks/useAdminAuth';
 import { usePlayerRoster } from './hooks/usePlayerRoster';
@@ -1358,16 +1359,16 @@ function BadmintonPlanner() {
             }
             patchState({ courtNumbers: values, sessionChangeNotice: 'Venue court numbers saved.' });
           }}>
-            <fieldset style={{ ...COURT_SETTINGS_BOX, margin: 0 }}>
+            <fieldset style={{ ...settingsBox, margin: 0 }}>
               <legend style={{ padding: '0 6px', color: C.text, fontSize: 13, fontWeight: 700 }}>Venue court numbers</legend>
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 10 }}>
               {venueCourts.slice(0, Math.min(5, Math.max(numCourts + Number(extraCourt.enabled), liveCapacity))).map((number, index) => (
                 <label key={index} style={{ display: 'grid', gap: 4, color: C.textDim, fontSize: 12 }}>
                   {index >= numCourts && extraCourt.enabled ? 'Extra court' : `Court position ${index + 1}`}
-                  <input name={`court-${index}`} type="number" min="1" step="1" required defaultValue={number} style={COURT_NUMBER_FIELD} />
+                  <input name={`court-${index}`} type="number" min="1" step="1" required defaultValue={number} style={courtNumberField} />
                 </label>
               ))}
-              <button type="submit" style={{ background: C.accentDim, color: '#fff', border: `1px solid ${C.accentDim}`, borderRadius: 6, minHeight: 34, padding: '6px 12px', fontFamily: FONT, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>Save court numbers</button>
+              <button type="submit" style={primaryButton}>Save court numbers</button>
               </div>
             </fieldset>
           </form>

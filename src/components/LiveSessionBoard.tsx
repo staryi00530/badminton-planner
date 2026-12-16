@@ -1,7 +1,8 @@
 import { canReshuffleFromCourt } from '../utils/liveQueueTransition';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { SlotResult } from '../algorithm/types';
-import { C, COURT_NUMBER_FIELD, COURT_SETTINGS_BOX, FONT } from '../constants';
+import { C, FONT } from '../constants';
+import { courtNumberField, disabledControl, secondaryButton, settingsBox } from '../theme';
 import { liveQueueDebug } from '../utils/liveQueue';
 import { findCourtRestriction } from '../utils/courtRestrictions';
 import type { CourtRestriction, StaggerMode } from '../types';
@@ -199,7 +200,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
         </details>;
       })}
     </details></section>}
-    {props.onAdjustCourts && <section aria-label="Court capacity" style={{ ...COURT_SETTINGS_BOX, marginBottom: 16 }}>
+    {props.onAdjustCourts && <section aria-label="Court capacity" style={{ ...settingsBox, marginBottom: 16 }}>
       <p style={{ margin: '0 0 8px', color: C.textDim, fontSize: 12 }}>
         {canChange ? `Court changes from slot ${changeSlot}: ${changeCapacity} court${changeCapacity === 1 ? '' : 's'} planned.` : 'No upcoming slot can be changed.'}
       </p>
@@ -207,13 +208,13 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
         {props.onAddVenueCourt && <label style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, color: C.textDim, fontSize: 12 }}>
           New court number{' '}
           <input type="number" min="1" step="1" value={addedCourt} onChange={event => setAddedCourt(event.target.value)}
-            placeholder={String(courtNumber(changeCapacity))} disabled={!canChange || changeCapacity >= 5} style={COURT_NUMBER_FIELD} />
+            placeholder={String(courtNumber(changeCapacity))} disabled={!canChange || changeCapacity >= 5} style={courtNumberField} />
         </label>}
         {([{ label: 'Add court', delta: 1, icon: 'chevron-up', disabled: changeCapacity >= 5 }, { label: 'Remove court', delta: -1, icon: 'chevron-down', disabled: changeCapacity <= 1 }]).map(action =>
           <button key={action.label} onClick={() => {
             if (action.delta === 1 && props.onAddVenueCourt) props.onAddVenueCourt(changeSlot, addedCourt);
             else props.onAdjustCourts?.(changeSlot, action.delta);
-          }} disabled={!canChange || action.disabled} title={`${action.label} from slot ${changeSlot}; current games stay on court`} style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 34, background: C.bg, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px 12px', fontFamily: FONT, fontSize: 12, opacity: !canChange || action.disabled ? 0.5 : 1 }}>
+          }} disabled={!canChange || action.disabled} title={`${action.label} from slot ${changeSlot}; current games stay on court`} style={{ ...secondaryButton, display: 'flex', alignItems: 'center', gap: 6, ...((!canChange || action.disabled) ? disabledControl : {}) }}>
             <LucideIcon name={action.icon} size={14} />{action.label}
           </button>
         )}

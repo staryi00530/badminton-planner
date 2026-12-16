@@ -39,15 +39,6 @@ export const COURT_COLORS = ['#7dd3fc', '#a78bfa', '#fb923c', '#4ade80'];
 export const COURT_BG = ['rgba(125,211,252,0.07)', 'rgba(167,139,250,0.07)', 'rgba(251,146,60,0.07)', 'rgba(74,222,128,0.07)'];
 export const FONT = "'Inter', system-ui, sans-serif";
 
-export const COURT_SETTINGS_BOX = {
-  background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: '10px 12px', minWidth: 0,
-};
-export const COURT_NUMBER_FIELD = {
-  width: 66, minHeight: 34, boxSizing: 'border-box', background: C.bg, color: C.text,
-  border: `1px solid ${C.border}`, borderRadius: 6, padding: '5px 8px',
-  fontFamily: FONT, fontSize: 13, textAlign: 'center',
-} as const;
-
 export const ICONS: Record<string, string[]> = {
   undo: ['M3 7v6h6', 'M3 13a9 9 0 1 1 3 7'],
   shuffle: ['M16 3h5v5', 'M4 20 21 3', 'M21 16v5h-5', 'M15 15l6 6', 'M4 4l5 5'],
