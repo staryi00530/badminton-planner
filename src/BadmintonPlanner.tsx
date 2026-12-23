@@ -608,6 +608,22 @@ function BadmintonPlanner() {
       const match = key.match(/^s(\d+)c/);
       if (match && parseInt(match[1]!, 10) < editingSlot && scores[key]) nextScores[key] = scores[key];
     }
+    // Regeneration invalidates pending drafts, but scores on unaffected
+    // live and completed courts still belong to the same teams.
+    for (const game of [...liveGames, ...completedGames]) {
+      if (game.slot < editingSlot) continue;
+      const key = `s${game.slot}c${game.court}`;
+      const score = scores[key];
+      if (!score) continue;
+      if (game.slot === editingSlot) {
+        const before = originalCourts[game.court];
+        const after = newResult.schedule[slotIdx]?.courts[game.court];
+        if (!before || !after ||
+          before.teamA.some((p, i) => p.name !== after.teamA[i]?.name) ||
+          before.teamB.some((p, i) => p.name !== after.teamB[i]?.name)) continue;
+      }
+      nextScores[key] = score;
+    }
     const preservedLiveGames = preserveLiveGamesAtEditedSlot(liveGames, newResult, editingSlot);
     const preservedCompletedGames = preserveCompletedGameSnapshots(completedGames);
     applyLiveGamesUpdate(
@@ -622,7 +638,13 @@ function BadmintonPlanner() {
         editLayout: null,
         copied: false,
       },
-      { targetLiveCount: liveGames.length, overrideResult: newResult, manualEdit: 'apply-and-regenerate', manualEditReason: editReason },
+      {
+        targetLiveCount: liveGames.length, overrideResult: newResult,
+        // The loop above already regenerated around later runtime slots.
+        // A second pass from a pending gap would overwrite those courts.
+        regenerate: runtimeSlots.length === 0,
+        manualEdit: 'apply-and-regenerate', manualEditReason: editReason,
+      },
     );
   }, [applyLiveGamesUpdate, completedGames, computeSkill, courtNumber, courtRestrictions, editLayout, editReason, editingSlot, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, liveGames, players, result, scores, totalSlots, playedGames]);
 

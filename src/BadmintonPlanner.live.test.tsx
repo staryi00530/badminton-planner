@@ -1869,6 +1869,40 @@ describe('BadmintonPlanner live game flow', () => {
     });
   });
 
+  it('keeps live and completed courts and scores across a pending gap after an earlier edit', async () => {
+    const user = userEvent.setup();
+    const players = Array.from({ length: 13 }, (_, i) => makePlayer(`P${i + 1}`));
+    const schedule = Array.from({ length: 7 }, (_, i) => makeSlot(i + 1, [
+      ['P1', 'P2', 'P3', 'P4'], ['P5', 'P6', 'P7', 'P8'], ['P9', 'P10', 'P11', 'P12'],
+    ], ['P13']));
+    localStorage.setItem('bp-players', JSON.stringify(players));
+    localStorage.setItem('bp-result', JSON.stringify({ schedule, gamesPlayed: players.map(() => 2) }));
+    localStorage.setItem('bp-totalMinutes', '105');
+    localStorage.setItem('bp-numCourts', '3');
+    localStorage.setItem('bp-live-games', JSON.stringify([
+      { slot: 4, court: 0, players: ['P1', 'P2', 'P3', 'P4'] },
+      { slot: 4, court: 1, players: ['P5', 'P6', 'P7', 'P8'] },
+      { slot: 6, court: 2, players: ['P9', 'P10', 'P11', 'P12'] },
+    ]));
+    localStorage.setItem('bp-completed-games', JSON.stringify([{ slot: 6, court: 0, players: ['P1', 'P2', 'P3', 'P4'] }]));
+    const draft = { a: '9', b: '8', applied: false, teamA: ['P9', 'P10'], teamB: ['P11', 'P12'] };
+    const finished = { a: '21', b: '18', applied: true, teamA: ['P1', 'P2'], teamB: ['P3', 'P4'] };
+    const other = { ...draft, teamA: ['P5', 'P6'], teamB: ['P7', 'P8'] };
+    localStorage.setItem('bp-scores', JSON.stringify({ s4c0: { ...finished, applied: false }, s4c1: other,
+      s5c2: draft, s6c0: finished, s6c2: draft }));
+    render(<BadmintonPlanner />);
+    const current = within(sectionFor('Current game'));
+    await user.click(current.getAllByTitle('Edit who plays in this slot')[0]!);
+    await user.selectOptions(current.getAllByRole('combobox')[0]!, 'P13');
+    await user.click(current.getAllByRole('button', { name: 'Apply & regenerate after' })[0]!);
+
+    const saved = JSON.parse(localStorage.getItem('bp-result')!);
+    expect(saved.schedule[3].courts[0].teamA[0].name).toBe('P13');
+    expect(saved.schedule[5].courts).toEqual(schedule[5]!.courts);
+    expect(JSON.parse(localStorage.getItem('bp-scores')!)).toEqual({ s4c1: other, s6c0: finished, s6c2: draft });
+    expect(JSON.parse(localStorage.getItem('bp-completed-games')!)).toContainEqual(expect.objectContaining({ slot: 6, court: 0 }));
+  });
+
   it('preserves later live slots and generates the tail from their actual rotation history', async () => {
     const user = userEvent.setup();
     const players = Array.from({ length: 13 }, (_, i) => makePlayer(`P${i + 1}`));
