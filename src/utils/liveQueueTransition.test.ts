@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getFutureChangeBoundary, getQueuePromotionDecision, reconcileFutureSessionChange, reconcileLiveQueue } from './liveQueueTransition';
+import { canReshuffleFromCourt, getFutureChangeBoundary, getQueuePromotionDecision, reconcileFutureSessionChange, reconcileLiveQueue } from './liveQueueTransition';
 import { extractState, generateSchedule } from '../algorithm/scheduler';
 import { computeCourtsPerSlot } from './courtsPerSlot';
 import type { Player, SlotResult } from '../algorithm/types';
@@ -290,4 +290,30 @@ describe('future-only session transitions', () => {
     expect(change({ regenerate: () => null })).toBeNull();
     expect(change({ liveGames: [{ slot: 5, court: 0 }] })).toBeNull();
   });
+});
+
+it('reshuffles a pending court around out-of-order live and completed games', () => {
+  const players: Player[] = Array.from({ length: 12 }, (_, i) => ({
+    name: String(i), gender: 'M', availFrom: 0, availTo: 2, skill: 0.5,
+  }));
+  const result = generateSchedule(players, 3, [3, 3, 3])!;
+  const liveGames = [{ slot: 3, court: 1 }];
+  const completedGames = [{ slot: 1, court: 2 }];
+  const actual = [...liveGames, ...completedGames];
+  expect(canReshuffleFromCourt(result, 1, 1, actual)).toBe(true);
+  expect(canReshuffleFromCourt(result, 3, 1, actual)).toBe(false);
+  expect(canReshuffleFromCourt(result, 1, 2, actual)).toBe(false);
+  const score = { a: '7', b: '5', applied: false, teamA: ['1', '2'], teamB: ['3', '4'] };
+  const patch = reconcileFutureSessionChange({
+    result, players, totalSlots: 3, boundarySlot: 1, boundaryCourt: 1, targetCapacity: 3,
+    courtOverrides: {}, liveGames, completedGames, scores: { s1c1: score, s1c2: score, s3c1: score },
+    regenerate: args => ({ newResult: generateSchedule(players, 3, [3, 3, 3], 0, null, args.forcedFirstSlot)!, nextScores: {} }),
+  })!;
+  expect(patch.scores).toEqual({ s1c2: score, s3c1: score });
+  for (const { slot, court } of [...actual, { slot: 1, court: 0 }]) {
+    expect(patch.result!.schedule[slot - 1]!.courts[court]).toEqual(result.schedule[slot - 1]!.courts[court]);
+  }
+  for (const slot of patch.result!.schedule) {
+    expect(new Set(slot.courts.flatMap(c => [...c.teamA, ...c.teamB].map(p => p.name))).size).toBe(12);
+  }
 });

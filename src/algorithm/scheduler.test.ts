@@ -866,3 +866,24 @@ describe('quarantine', () => {
     expect(plan.schedule.every(s => s.playerState.slice(0, 5).every(p => !p.available))).toBe(true);
   });
 });
+
+it('breaks up consecutive quartets and trios across two courts even with no sitters', () => {
+  for (let seed = 1; seed <= 12; seed++) {
+    const plan = generateSchedule(makePlayers(8), 2, [2, 2], 0, null, null, {}, seededRng(seed))!;
+    const names = (c: Court) => [...c.teamA, ...c.teamB].map(p => p.name);
+    for (const first of plan.schedule[0]!.courts) for (const second of plan.schedule[1]!.courts) {
+      expect(names(first).filter(name => names(second).includes(name))).toHaveLength(2);
+    }
+  }
+});
+
+it('uses sitters to vary an unstarted women’s quartet beside a fixed men’s court', () => {
+  const players = makePlayers(10, 6);
+  const first = generateSchedule(players, 1, [2], 0, null, { courts: [[6,7,8,9], [0,1,2,3]] })!;
+  const state = { ...extractState([], players), keptSlots: first.schedule };
+  const plan = generateSchedule(players, 2, [2,2], 1, state, { courts: [[6,7,8,9]], targetCourts: 2 }, {}, () => 0.999)!;
+  const second = plan.schedule[1]!.courts[1]!;
+  const names = [...second.teamA, ...second.teamB].map(p => p.name);
+  expect(names).toContain(players[4]!.name);
+  expect(names).toContain(players[5]!.name);
+});

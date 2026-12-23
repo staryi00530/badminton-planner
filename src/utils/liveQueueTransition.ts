@@ -31,7 +31,7 @@ export function canReshuffleFromCourt(result: PlannerResult, slot: number, court
   return Number.isInteger(slot) && Number.isInteger(court) && court >= 0 &&
     slot >= (result.capacityProgressFloorSlot ?? 1) &&
     Boolean(result.schedule.find(item => item.slot === slot)?.courts[court]) &&
-    !games.some(game => game.slot > slot || (game.slot === slot && game.court >= court));
+    !games.some(game => game.slot === slot && game.court === court);
 }
 
 export function reconcileFutureSessionChange(input: {
@@ -56,11 +56,23 @@ export function reconcileFutureSessionChange(input: {
   if (boundaryCourt !== undefined && !canReshuffleFromCourt(input.result, boundarySlot, boundaryCourt, actualGames)) return null;
   if (!Number.isInteger(boundarySlot) || boundarySlot > input.totalSlots) return null;
   if (!Number.isInteger(input.targetCapacity) || input.targetCapacity < 1 || input.targetCapacity > 5) return null;
-  const slotBefore = input.result.schedule.find(slot => slot.slot === boundarySlot);
-  const preserved = slotBefore?.courts.slice(0, boundaryCourt ?? 0) ?? [];
+  // The queue can start out of order. Pack locked courts first for generation,
+  // then put them back at their original indices so runtime refs stay valid.
+  const locked = (slot: number, court: number) =>
+    (slot === boundarySlot && court < (boundaryCourt ?? 0)) ||
+    actualGames.some(game => game.slot === slot && game.court === court);
   const indexByName = new Map((input.players ?? []).map((player, index) => [player.name, index]));
-  const forced = preserved.map(court => [...court.teamA, ...court.teamB].map(player => indexByName.get(player.name) ?? -1));
-  if (forced.some(court => court.includes(-1))) return null;
+  const laterCourts: Record<number, number[][]> = {};
+  for (const slot of input.result.schedule) {
+    if (slot.slot < boundarySlot) continue;
+    const fixed = slot.courts.filter((_, index) => locked(slot.slot, index));
+    if (!fixed.length) continue;
+    const indices = fixed.map(court => [...court.teamA, ...court.teamB].map(player => indexByName.get(player.name) ?? -1));
+    if (indices.flat().includes(-1)) return null;
+    laterCourts[slot.slot] = indices;
+  }
+  const forced = laterCourts[boundarySlot] ?? [];
+  delete laterCourts[boundarySlot];
 
   const regenerated = input.regenerate({
     targetFromSlot: boundarySlot,
@@ -68,14 +80,36 @@ export function reconcileFutureSessionChange(input: {
     overridePlayers: input.overridePlayers,
     courtOverrides: input.courtOverrides,
     actualGames,
-    ...(preserved.length ? { forcedFirstSlot: { courts: forced, targetCourts: input.targetCapacity } } : {}),
+    ...(forced.length || Object.keys(laterCourts).length ? {
+      forcedFirstSlot: { courts: forced, targetCourts: input.targetCapacity, laterCourts },
+    } : {}),
   });
   if (!regenerated) return null;
+  const schedule = regenerated.newResult.schedule.filter(slot => slot.slot >= boundarySlot);
+  for (const before of input.result.schedule) {
+    if (before.slot < boundarySlot) continue;
+    const fixed = before.courts.flatMap((_, i) => locked(before.slot, i) ? [i] : []);
+    if (!fixed.length) continue;
+    const index = schedule.findIndex(slot => slot.slot === before.slot);
+    const slot = schedule[index];
+    if (!slot || fixed.some(i => !slot.courts[i])) return null;
+    let cursor = fixed.length;
+    const repeatedCourts: number[] = [];
+    const courts = slot.courts.map((_, i) => {
+      if (fixed.includes(i)) {
+        if (before.repeatedCourts.includes(i)) repeatedCourts.push(i);
+        return before.courts[i]!;
+      }
+      if (slot.repeatedCourts.includes(cursor)) repeatedCourts.push(i);
+      return { ...slot.courts[cursor++]!, court: i + 1 };
+    });
+    schedule[index] = { ...slot, courts, repeatedCourts };
+  }
   const scores: ScoresMap = {};
   for (const [key, score] of Object.entries(input.scores)) {
     const match = key.match(/^s(\d+)c(\d+)$/);
     if (match && (Number(match[1]) < boundarySlot ||
-      (Number(match[1]) === boundarySlot && Number(match[2]) < preserved.length))) scores[key] = score;
+      locked(Number(match[1]), Number(match[2])))) scores[key] = score;
   }
   return {
     result: {
@@ -83,15 +117,7 @@ export function reconcileFutureSessionChange(input: {
       ...(input.result.preserveLineups ? { preserveLineups: true } : {}),
       schedule: [
         ...input.result.schedule.filter(slot => slot.slot < boundarySlot),
-        ...regenerated.newResult.schedule.filter(slot => slot.slot >= boundarySlot).map(slot =>
-          slot.slot === boundarySlot && preserved.length ? {
-            ...slot,
-            courts: [...preserved, ...slot.courts.slice(preserved.length)],
-            repeatedCourts: [
-              ...(slotBefore?.repeatedCourts.filter(court => court < preserved.length) ?? []),
-              ...slot.repeatedCourts.filter(court => court >= preserved.length),
-            ],
-          } : slot),
+        ...schedule,
       ],
     },
     scores,

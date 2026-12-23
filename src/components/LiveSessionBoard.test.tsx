@@ -338,3 +338,14 @@ describe('LiveSessionBoard session timer start', () => {
     expect(screen.queryByRole('button', { name: 'Start session timers' })).not.toBeInTheDocument();
   });
 });
+
+it('keeps Reshuffle on Next game when a later slot is already live', async () => {
+  const reshuffle = vi.fn();
+  render(<LiveSessionBoard {...props({
+    liveCapacity: 1, liveGames: [{ slot: 3, court: 0 }], changeSlot: 4,
+    onReshuffleFromCourt: reshuffle,
+  })} />);
+  const next = screen.getByText('Next game').closest('section')!;
+  await userEvent.click(within(next).getByRole('button', { name: 'Reshuffle onwards from slot 1' }));
+  expect(reshuffle).toHaveBeenCalledWith(1, 0);
+});
