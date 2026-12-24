@@ -26,7 +26,7 @@ import { useWinLossSync } from './hooks/useWinLossSync';
 import { pruneExpiredPlans } from './utils/pruneExpiredPlans';
 import { cloudDiagnostic, cloudOperation } from './utils/cloudDiagnostics';
 import { computeCourtsPerSlot } from './utils/courtsPerSlot';
-import { applyAvailability as applyAvailabilityUtil } from './utils/availability';
+import { applyAvailability as applyAvailabilityUtil, hasLeft } from './utils/availability';
 import { formatSlotTime } from './utils/slotTime';
 import { isValidBadmintonScore } from './utils/scoreValidation';
 import { exportLiveQueueLogs, startUntimedLiveGames, gameMatches, keepGamesBeforeSlot, liveQueueDebug } from './utils/liveQueue';
@@ -438,6 +438,7 @@ function BadmintonPlanner() {
     qualityWeights,
     courtNumber,
     eligiblePlayers: getPlayersWithAvailability(),
+    playedGames,
     isConfirmed,
     getCourtsPerSlot,
     regenerate: ({ targetFromSlot, overridePlayers, blockedForFirstSlot, overrideWinLoss, overrideScores, baseResult, forcedFirstSlot, courtOverrides: overrides, actualGames }) => doRegen(targetFromSlot, overridePlayers ?? null, blockedForFirstSlot ?? new Set(), overrideWinLoss ?? null, overrideScores ?? null, baseResult, forcedFirstSlot ?? null, overrides, actualGames),
@@ -476,6 +477,8 @@ function BadmintonPlanner() {
 
   const cancelOverwrite = useCallback(() => patchState({ pendingOverwrite: null }), []);
 
+  const awayNames = useMemo(() => new Set(players.filter(p =>
+    p.quarantined || hasLeft(p, Math.min(changeSlot, totalSlots))).map(p => p.name)), [players, changeSlot, totalSlots]);
   const startSlotEdit = useCallback((slotNum: number) => {
     setEditReason('');
     const s = result?.schedule.find(slot => slot.slot === slotNum);
@@ -483,17 +486,17 @@ function BadmintonPlanner() {
     patchState({
       editLayout: {
         courts: s.courts.map(c => [...c.teamA.map(p => p.name), ...c.teamB.map(p => p.name)]),
-        sitting: s.sitting.filter(p => !players.some(rosterPlayer => rosterPlayer.name === p.name && rosterPlayer.quarantined)).map(p => p.name),
+        sitting: s.sitting.filter(p => !awayNames.has(p.name)).map(p => p.name),
       },
       editingSlot: slotNum,
       sessionChangeNotice: null,
     });
-  }, [result, players]);
+  }, [result, awayNames]);
 
   const assignToPosition = useCallback((pos: { type: 'court'; ci: number; idx: number } | { type: 'sit'; idx: number }, newName: string) => {
-    if (!editLayout || players.some(p => p.name === newName && p.quarantined)) return;
+    if (!editLayout || awayNames.has(newName)) return;
     const oldName = pos.type === 'court' ? editLayout.courts[pos.ci]?.[pos.idx] : editLayout.sitting[pos.idx];
-    if (players.some(p => p.name === oldName && p.quarantined)) return;
+    if (oldName && awayNames.has(oldName)) return;
     type Position = { type: 'court'; ci: number; idx: number } | { type: 'sit'; idx: number };
     const findPos = (name: string): Position | null => {
       for (let ci = 0; ci < editLayout.courts.length; ci++) {
@@ -530,7 +533,7 @@ function BadmintonPlanner() {
     set(pos, bv);
     set(other, av);
     patchState({ editLayout: { courts, sitting } });
-  }, [editLayout, players]);
+  }, [editLayout, awayNames]);
 
   const applySlotEdit = useCallback(() => {
     if (!editingSlot || !result || !editLayout) return;
@@ -546,21 +549,20 @@ function BadmintonPlanner() {
       patchState({ sessionChangeNotice: conflicts.map(conflict => `${conflict.name} is still playing on Court ${courtNumber(conflict.otherGame.displayCourt ?? conflict.otherGame.court)}.`).join(' ') + ' Finish that game or choose an available player before applying this lineup.' });
       return;
     }
-    const quarantinedNames = new Set(players.filter(p => p.quarantined).map(p => p.name));
     if (editLayout.courts.some((court, ci) => {
-      if (!court.some(name => quarantinedNames.has(name))) return false;
+      if (!court.some(name => awayNames.has(name))) return false;
       const protectedGame = [...liveGames, ...completedGames].find(g => g.slot === editingSlot && g.court === ci);
       const original = result.schedule.find(s => s.slot === editingSlot)?.courts[ci];
       const originalNames = protectedGame?.players ?? (original ? [...original.teamA, ...original.teamB].map(p => p.name) : []);
       return !protectedGame || court.some((name, i) => originalNames[i] !== name);
     })) {
-      patchState({ sessionChangeNotice: 'Return quarantined players to available before adding them to a game.' });
+      patchState({ sessionChangeNotice: 'Mark the player as back or end quarantine before adding them to a game.' });
       return;
     }
     const slotIdx = editingSlot - 1;
     const remainingCourts = remainingPlanCourts(result, playedGames, getCourtsPerSlot());
     const regenerationOptions = { ...getScheduleOptions(getPlayersWithAvailability()), consumedSlots: remainingCourts.flatMap((count, i) => count === 0 ? [i + 1] : []) };
-    const playersWithSkill = getPlayersWithAvailability().map(p => ({ ...p, skill: computeSkill(p.name, p.level) }));
+    const playersWithSkill = getPlayersWithAvailability().map(p => ({ ...p, ...(awayNames.has(p.name) ? { availTo: -1 } : {}), skill: computeSkill(p.name, p.level) }));
     const stateSnapshot = regenerationState(result, playersWithSkill, completedGames, [...completedGames, ...liveGames], scores, playedGames, editingSlot);
     const nameToIdx = new Map(playersWithSkill.map((p, i) => [p.name, i]));
     const editedSlotBefore = result.schedule[slotIdx];
@@ -646,7 +648,7 @@ function BadmintonPlanner() {
         manualEdit: 'apply-and-regenerate', manualEditReason: editReason,
       },
     );
-  }, [applyLiveGamesUpdate, completedGames, computeSkill, courtNumber, courtRestrictions, editLayout, editReason, editingSlot, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, liveGames, players, result, scores, totalSlots, playedGames]);
+  }, [awayNames, applyLiveGamesUpdate, completedGames, computeSkill, courtNumber, courtRestrictions, editLayout, editReason, editingSlot, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, liveGames, players, result, scores, totalSlots, playedGames]);
 
   const applySlotEditOnly = useCallback(() => {
     if (!editingSlot || !result || !editLayout) return;
@@ -662,15 +664,14 @@ function BadmintonPlanner() {
       patchState({ sessionChangeNotice: conflicts.map(conflict => `${conflict.name} is still playing on Court ${courtNumber(conflict.otherGame.displayCourt ?? conflict.otherGame.court)}.`).join(' ') + ' Finish that game or choose an available player before applying this lineup.' });
       return;
     }
-    const quarantinedNames = new Set(players.filter(p => p.quarantined).map(p => p.name));
     if (editLayout.courts.some((court, ci) => {
-      if (!court.some(name => quarantinedNames.has(name))) return false;
+      if (!court.some(name => awayNames.has(name))) return false;
       const protectedGame = [...liveGames, ...completedGames].find(g => g.slot === editingSlot && g.court === ci);
       const original = result.schedule.find(s => s.slot === editingSlot)?.courts[ci];
       const originalNames = protectedGame?.players ?? (original ? [...original.teamA, ...original.teamB].map(p => p.name) : []);
       return !protectedGame || court.some((name, i) => originalNames[i] !== name);
     })) {
-      patchState({ sessionChangeNotice: 'Return quarantined players to available before adding them to a game.' });
+      patchState({ sessionChangeNotice: 'Mark the player as back or end quarantine before adding them to a game.' });
       return;
     }
     const slotIdx = editingSlot - 1;
@@ -712,7 +713,7 @@ function BadmintonPlanner() {
       },
       { targetLiveCount: liveGames.length, overrideResult: newResult, regenerate: false, manualEdit: 'this-game-only', manualEditReason: editReason },
     );
-  }, [applyLiveGamesUpdate, completedGames, courtNumber, courtRestrictions, editingSlot, editLayout, editReason, liveGames, players, result]);
+  }, [awayNames, applyLiveGamesUpdate, completedGames, courtNumber, courtRestrictions, editingSlot, editLayout, editReason, liveGames, players, result]);
 
   const updateScore = useCallback((slot: number, courtIdx: number, aVal: string, bVal: string, teamA: string[], teamB: string[]) => {
     if (isGenerating) return;

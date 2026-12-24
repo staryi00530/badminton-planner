@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { useScheduleActions } from './useScheduleActions';
+import { regenerationState, useScheduleActions } from './useScheduleActions';
 import type { Player } from '../types';
 import * as scheduler from '../algorithm/scheduler';
 import { exportLiveQueueLogs } from '../utils/liveQueue';
@@ -301,4 +301,12 @@ it.each([false, true])('skips a consumed regeneration boundary or reports sessio
     expect(patch.sessionChangeNotice).toMatch(/from slot 3/i);
     expect(recordUndo).toHaveBeenCalledOnce();
   }
+});
+
+it('does not credit a returnee for live games that have not finished', () => {
+  const players: Player[] = Array.from({ length: 8 }, (_, i) => ({ name: 'P' + i, gender: 'M', availFrom: 0, availTo: 2 }));
+  const plan = scheduler.generateSchedule(players, 3, [1,1,1])!;
+  const snapshot = regenerationState(plan, players, [], [{slot:1,court:0}], {}, [], 2);
+  expect(snapshot.consecutiveRested).toEqual(Array(8).fill(0));
+  expect(snapshot.gamesPlayed.reduce((a,b) => a+b)).toBe(4);
 });

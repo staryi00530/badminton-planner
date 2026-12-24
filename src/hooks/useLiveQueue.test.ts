@@ -453,3 +453,56 @@ it('starts a timer for an explicit local Start without assigning a time to an ol
   hook.unmount();
  }finally{clock.mockRestore();}
 });
+
+it('does not credit quarantine or departure waits on return, even when an older court finishes', () => {
+  const { result } = session(2);
+  const plan = structuredClone(result.current.state.result!);
+  const p = roster;
+  plan.schedule[0]!.courts = [
+    { court: 1, teamA: [p[0]!,p[1]!], teamB: [p[2]!,p[3]!] },
+    { court: 2, teamA: [p[4]!,p[5]!], teamB: [p[6]!,p[7]!] },
+  ];
+  plan.schedule[1]!.courts = [{ court: 1, teamA: [p[4]!,p[8]!], teamB: [p[9]!,p[10]!] }];
+  const away = p.map((player, i) => i === 11 ? { ...player, quarantined: true } :
+    i === 12 ? { ...player, leavesAt: 0 } : player);
+  act(() => result.current.patchState({ result: plan, players: away, liveGames: [{ slot: 1, court: 1, displayCourt: 1 }], completedGames: [] }));
+  act(() => result.current.patchState({ completedGames: [{ slot: 1, court: 0 }] }));
+  const ids = result.current.state.playedGames[0]!.waitingIds;
+  expect(ids).not.toContain('legacy:p12');
+  expect(ids).not.toContain('legacy:p13');
+  expect(ids).toContain('legacy:p14');
+  act(() => result.current.patchState({ players: roster }));
+  act(() => result.current.prepareQueuePromotionForOpenCourt(1, 0));
+  const replacement = result.current.queuePromotionPrompt!.prompt.replacements[0]!;
+  expect(replacement.gamesWaited).toBe(1);
+  expect(replacement.replacer).toBe('P14');
+});
+
+it('removes departed players from older pending slots and keeps later live games intact', () => {
+  const { result } = session(2);
+  const plan = result.current.state.result!;
+  const later = { slot: 3, court: 0, displayCourt: 0, players: [...plan.schedule[2]!.courts[0]!.teamA,
+    ...plan.schedule[2]!.courts[0]!.teamB].map(p => p.name) };
+  const leaving = plan.schedule[0]!.courts.flatMap(c => [...c.teamA, ...c.teamB]).find(p => !later.players.includes(p.name))!;
+  act(() => result.current.patchState({ liveGames: [later], completedGames: [] }));
+  act(() => result.current.setPlayerLeaving(roster.findIndex(p => p.name === leaving.name)));
+  const state = result.current.state;
+  expect(state.liveGames[0]!.players).toEqual(later.players);
+  expect(state.result!.schedule.flatMap(s => s.courts.flatMap(c => [...c.teamA, ...c.teamB])).map(p => p.name)).not.toContain(leaving.name);
+  expect(result.current.blockedPlayerNames.has(leaving.name)).toBe(true);
+});
+
+it('reshuffles the head of a queue before later live courts without scheduling their occupants first', () => {
+  const { result } = session(3);
+  const plan = result.current.state.result!;
+  const live = plan.schedule[2]!.courts.map((c, court) => ({
+    slot: 3, court, displayCourt: court, players: [...c.teamA,...c.teamB].map(p => p.name),
+  }));
+  const busy = new Set(live.flatMap(g => g.players));
+  const earlier = { ...live[0]!, slot: 1, court: 0 };
+  act(() => result.current.patchState({ liveGames: [earlier, ...live.slice(1)], completedGames: [] }));
+  act(() => result.current.reshuffleFromCourt(1, 1));
+  const next = result.current.state.result!.schedule[0]!.courts[1]!;
+  expect([...next.teamA, ...next.teamB].some(p => busy.has(p.name))).toBe(false);
+  expect(result.current.state.result!.schedule[2]!.courts[1]).toEqual(plan.schedule[2]!.courts[1]);
+});

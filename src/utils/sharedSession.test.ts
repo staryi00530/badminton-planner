@@ -292,3 +292,14 @@ describe('shared recovered capacity progress floor', () => {
     expect(commitSharedSnapshot(base, 0, reset)!.cfg!.capacityProgressFloorSlot).toBeUndefined();
   });
 });
+
+it('blocks departed players in older queued games and records only eligible waits on late finishes', () => {
+  const base = session();
+  base.availability = base.p.map((_, i) => ({ from: 0, to: 1, ...(i === 8 ? { leavesAt: 0 } : {}) }));
+  base.q = [9];
+  const finish = applySharedAction(base, { type: 'finish', id: 'finish', gameId: sharedGameId(base, 1, 0) })!;
+  expect(finish.history![0]!.waitingIds).toEqual(['legacy:p10', 'legacy:p11']);
+  base.runtime = { live: [{ slot: 1, court: 1 }], completed: [] };
+  expect(applySharedAction(base, { type: 'start', id: 'start', gameId: sharedGameId(base, 1, 0),
+    replacements: [{ replacee: 'P0', replacer: 'P8' }] })).toBeNull();
+});

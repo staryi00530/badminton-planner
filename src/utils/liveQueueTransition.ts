@@ -74,14 +74,24 @@ export function reconcileFutureSessionChange(input: {
   const forced = laterCourts[boundarySlot] ?? [];
   delete laterCourts[boundarySlot];
 
+  // Mirror the board's preview boundary when games have started out of order.
+  const firstVisible = Math.min(Math.max(1, ...actualGames.map(game => game.slot)), ...input.liveGames.map(game => game.slot));
+  const firstPending = input.result.schedule
+    .filter(slot => slot.slot >= firstVisible)
+    .flatMap(slot => slot.courts.map((_, court) => ({ slot: slot.slot, court })))
+    .find(candidate => !actualGames.some(game => game.slot === candidate.slot && game.court === candidate.court));
+  const reshufflingNext = firstPending?.slot === boundarySlot && firstPending.court === boundaryCourt;
+  const busyPlayers = reshufflingNext ? input.liveGames.flatMap(game =>
+    courtPlayers(input.result.schedule, game).map(name => indexByName.get(name) ?? -1)) : [];
+
   const regenerated = input.regenerate({
     targetFromSlot: boundarySlot,
     baseResult: input.result,
     overridePlayers: input.overridePlayers,
     courtOverrides: input.courtOverrides,
     actualGames,
-    ...(forced.length || Object.keys(laterCourts).length ? {
-      forcedFirstSlot: { courts: forced, targetCourts: input.targetCapacity, laterCourts },
+    ...(busyPlayers.length || forced.length || Object.keys(laterCourts).length ? {
+      forcedFirstSlot: { courts: forced, targetCourts: input.targetCapacity, laterCourts, busyPlayers },
     } : {}),
   });
   if (!regenerated) return null;

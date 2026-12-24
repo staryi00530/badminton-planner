@@ -68,18 +68,84 @@ export interface ScheduleOptions {
   projectedReleaseByPlayer?: ReadonlyMap<string, number>;
 }
 
+// On a next-game reshuffle, consolidate free players onto one court. Keep
+// the other courts full, preferring exchanges within the selected players.
+function prioritizeReadyCourt(
+  groups: number[][], reserves: number[], busy: Set<number>, players: Player[],
+  options: ScheduleOptions, games: number[], rested: number[], history: Set<string>,
+) {
+  if (!busy.size || !groups.length) return;
+  const available = (i: number) => !busy.has(i);
+  const ready = groups.findIndex(group => group.every(available));
+  if (ready >= 0) {
+    groups.unshift(...groups.splice(ready, 1));
+    return;
+  }
+  const allowed = (group: number[]) =>
+    !options.courtRestrictions?.some(([a, b]) => group.includes(a) && group.includes(b));
+  const cost = (group: number[]) => {
+    const odd = group.filter(i => players[i]!.gender === 'F').length % 2;
+    return odd * 20 + courtLevelSpan(group, players) ** 2 + (history.has(groupKey(group)) ? 8 : 0);
+  };
+  let best: number[][] | undefined;
+  let bestCost = Infinity;
+  for (let index = 0; index < groups.length; index++) {
+    const trial = groups.map(group => [...group]);
+    const first = trial.splice(index, 1)[0]!;
+    const bench = [...reserves];
+    let changes = 0;
+    for (const [i, occupant] of first.entries()) {
+      if (available(occupant)) continue;
+      let swap: (() => void) | undefined;
+      let min = Infinity;
+      for (const other of [...trial, bench]) {
+        for (const [j, candidate] of other.entries()) {
+          if (!available(candidate)) continue;
+          const next = first.map((p, k) => k === i ? candidate : p);
+          const rest = other === bench ? null : other.map((p, k) => k === j ? occupant : p);
+          if (!allowed(next)) continue;
+          const penalty = cost(next) + (rest ? (allowed(rest) ? cost(rest) : 100) : 10 + games[candidate]! - rested[candidate]!);
+          if (penalty >= min) continue;
+          min = penalty;
+          swap = () => { first[i] = candidate; other[j] = occupant; };
+        }
+      }
+      if (!swap) break;
+      swap();
+      changes++;
+    }
+    if (!first.every(available)) continue;
+    const others = repairCourtGroups(trial, bench, options.courtRestrictions ?? []);
+    if (others.length !== trial.length) continue;
+    const score = changes + [first, ...others].reduce((sum, group) => sum + cost(group), 0);
+    if (score < bestCost) { best = [first, ...others]; bestCost = score; }
+  }
+  if (best) groups.splice(0, groups.length, ...best);
+}
+
 // Check the displayed previous slot too. Unstarted previews deliberately
 // don't contribute to played-game totals, but still matter for variety.
 function diversifyAdjacentCourts(
   groups: number[][], previous: SlotResult | undefined, players: Player[],
   options: ScheduleOptions, history: Set<string>, consecutive: number[],
-  reserves: number[], games: number[], mustPlay: number[],
+  reserves: number[], games: number[], mustPlay: number[], partners: number[][], opponents: number[][],
 ) {
-  if (!previous || !groups.length) return;
-  const prior = previous.courts.map(court => new Set([...court.teamA, ...court.teamB].map(p => p.name)));
-  const penalty = (group: number[]) => {
+  if (!groups.length || (!previous && !history.size)) return;
+  const prior = (previous?.courts ?? []).map(court => new Set([...court.teamA, ...court.teamB].map(p => p.name)));
+  const adjacent = (group: number[]) => {
     const overlap = Math.max(0, ...prior.map(names => group.filter(i => names.has(players[i]!.name)).length));
     return overlap === 4 ? 4 : overlap === 3 ? 1 : 0;
+  };
+  // Sharing a court twice matters even when the pair switched sides.
+  // Prefer breaking up those pairs among otherwise comparable lineups.
+  const penalty = (group: number[]) => {
+    let repeats = 0;
+    for (let i = 0; i < group.length; i++) for (let j = 0; j < i; j++) {
+      const a = group[i]!, b = group[j]!;
+      const encounters = partners[a]![b]! + opponents[a]![b]!;
+      repeats += encounters >= 3 ? 2 : encounters === 2 ? 1 : 0;
+    }
+    return adjacent(group) * 30 + repeats;
   };
   const allowed = (before: number[], after: number[]) =>
     !history.has(groupKey(after)) &&
@@ -101,6 +167,7 @@ function diversifyAdjacentCourts(
           const ready = (g: number[]) => g.every(i => !consecutive[i]);
           if ((ready(left) && !ready(first)) || (ready(right) && !ready(second))) continue;
           const gain = costs[a]! + costs[b]! - penalty(first) - penalty(second);
+          if (gain < 30 && Math.abs((players[x]!.level ?? 3) - (players[y]!.level ?? 3)) > 1) continue;
           if (gain <= bestGain || !allowed(left, first) || !allowed(right, second)) continue;
           bestGain = gain;
           best = () => { groups[a] = first; groups[b] = second; };
@@ -117,7 +184,7 @@ function diversifyAdjacentCourts(
             games[y]! > games[x]! || consecutive[y]! >= 2 ||
             (group.every(i => !consecutive[i]) && consecutive[y])) continue;
           const next = group.map(i => i === x ? y : i);
-          const gain = costs[a]! - penalty(next);
+          const gain = adjacent(group) - adjacent(next);
           if (gain <= bestGain || !allowed(group, next)) continue;
           bestGain = gain;
           best = () => { groups[a] = next; reserves[index] = x; };
@@ -316,6 +383,8 @@ export function* generateScheduleGen(
     const courtsThisSlot = Math.min(courtsPerSlot[slot]!, Math.floor(available.length / 4));
     // A frozen live court can still finish when fewer than four players remain
     // eligible for new games (for example after quarantining someone on court).
+    const busy = new Set(slot === startFrom && forcedFirstSlot && !Array.isArray(forcedFirstSlot)
+      ? forcedFirstSlot.busyPlayers : []);
     const later = forcedFirstSlot && !Array.isArray(forcedFirstSlot) ? forcedFirstSlot.laterCourts?.[slot + 1] : undefined;
     const forcedLayout = later ? { courts: later, targetCourts: courtsPerSlot[slot] }
       : slot === startFrom && forcedFirstSlot && !Array.isArray(forcedFirstSlot) ? forcedFirstSlot : null;
@@ -427,7 +496,16 @@ export function* generateScheduleGen(
       const unlocked = courtsToBuild.slice(courtsForced.length);
       const used = new Set(courtsToBuild.flat());
       diversifyAdjacentCourts(unlocked, schedule.at(-1), players, options, courtGroupHistory, consecutivePlayed,
-        available.filter(i => !used.has(i)), gamesPlayed, mustPlay);
+        available.filter(i => !used.has(i)), gamesPlayed, mustPlay, partnerCount, opponentCount);
+      if (busy.size) {
+        const selected = new Set([...selectedForced, ...unlocked.flat()]);
+        prioritizeReadyCourt(unlocked, available.filter(i => !selected.has(i)), busy, players, options, gamesPlayed, consecutiveRested, courtGroupHistory);
+        for (const group of unlocked) {
+          const women = group.filter(i => players[i]!.gender === 'F');
+          const men = group.filter(i => players[i]!.gender === 'M');
+          if (women.length === 2) group.splice(0, 4, women[0]!, men[0]!, women[1]!, men[1]!);
+        }
+      }
       courtsToBuild = [...courtsForced, ...unlocked];
       const courts: Court[] = [];
       for (let c = 0; c < courtsToBuild.length; c++) {
@@ -942,7 +1020,11 @@ export function* generateScheduleGen(
     if (!isForcedSlot) {
       const used = new Set(courtGroups.flat());
       diversifyAdjacentCourts(courtGroups, schedule.at(-1), players, options, courtGroupHistory, consecutivePlayed,
-        available.filter(i => !used.has(i)), gamesPlayed, mustPlay);
+        available.filter(i => !used.has(i)), gamesPlayed, mustPlay, partnerCount, opponentCount);
+      if (busy.size) {
+        const selectedNow = new Set(courtGroups.flat());
+        prioritizeReadyCourt(courtGroups, available.filter(i => !selectedNow.has(i)), busy, players, options, gamesPlayed, consecutiveRested, courtGroupHistory);
+      }
       selected = courtGroups.flat();
     }
     repeatedCourts.length = 0;

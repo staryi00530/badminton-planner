@@ -887,3 +887,35 @@ it('uses sitters to vary an unstarted women’s quartet beside a fixed men’s c
   expect(names).toContain(players[4]!.name);
   expect(names).toContain(players[5]!.name);
 });
+
+it('splits comparable players after two shared courts, even when they switched sides', () => {
+  const players = makePlayers(8);
+  const indexes = new Map(players.map((p, i) => [p.name, i]));
+  const first = generateSchedule(players, 1, [2], 0, null, null, {}, seededRng(8))!;
+  const pair = first.schedule[0]!.courts[0]!.teamA.map(p => indexes.get(p.name)!);
+  const state = extractState([], players);
+  const other = first.schedule[0]!.courts[1]!.teamA.map(p => indexes.get(p.name)!);
+  state.courtGroupHistory.add([...pair, ...other].sort().join(','));
+  for (const a of pair) for (const b of pair) if (a !== b) {
+    state.partnerCount[a]![b] = 1;
+    state.opponentCount[a]![b] = 1;
+  }
+  const next = generateSchedule(players, 1, [2], 0, state, null, {}, seededRng(8))!;
+  for (const court of next.schedule[0]!.courts) {
+    expect([...court.teamA, ...court.teamB].filter(p => pair.includes(indexes.get(p.name)!))).toHaveLength(1);
+  }
+});
+
+it('consolidates free players on the first unlocked court and respects locked lineups', () => {
+  const players = makePlayers(16, 8);
+  for (let seed = 1; seed <= 20; seed++) {
+    const result = generateSchedule(players, 1, [3], 0, null, {
+      courts: [[0, 1, 2, 3]], targetCourts: 3, busyPlayers: [4, 5, 6, 7, 8, 9, 10, 11],
+    }, { courtRestrictions: [[4, 5]] }, seededRng(seed))!;
+    const groups = result.schedule[0]!.courts.map(c => [...c.teamA, ...c.teamB].map(p => p.name));
+    expect(groups[0]).toEqual(['P1', 'P2', 'P3', 'P4']);
+    expect(groups[1]!.slice().sort()).toEqual(['P13', 'P14', 'P15', 'P16']);
+    expect(new Set(groups.flat()).size).toBe(12);
+    expect(groups.every(g => !g.includes('P5') || !g.includes('P6'))).toBe(true);
+  }
+});

@@ -1,3 +1,4 @@
+import { hasLeft } from './availability';
 import type { Court, Player, ScheduleState, SlotResult } from '../algorithm/types';
 import type { PlannerResult, ScoresMap } from '../types';
 import type { GameRef } from './liveQueue';
@@ -54,7 +55,7 @@ export function mergePlayedGames(existing: PlayedGame[], records: PlayedGame[]):
 
 export function makePlayedGame(
   result: (PlannerResult & {planId?:string}) | null, players: Player[], ref: GameRef, scores: ScoresMap,
-  liveBefore: GameRef[] = [], completedAt = Date.now(),
+  liveBefore: GameRef[] = [], completedAt = Date.now(), currentSlot = ref.slot,
 ): PlayedGame | null {
   const court=result?.schedule.find(slot=>slot.slot===ref.slot)?.courts[ref.court];
   if(!result||!court) return null;
@@ -94,7 +95,7 @@ export function makePlayedGame(
     teamA:[lineup[0]!,lineup[1]!],teamB:[lineup[2]!,lineup[3]!],
     ...(score?{score:{a:score.a,b:score.b,applied:score.applied}}:{}),
     waitingIds:players.filter(p=>!p.quarantined && p.availFrom<=ref.slot-1 && p.availTo>=ref.slot-1 &&
-      (p.leavesAt==null||p.leavesAt>=ref.slot-1) && !busy.has(identity(p))).map(identity),
+      !hasLeft(p, Math.max(ref.slot, currentSlot)) && !busy.has(identity(p))).map(identity),
   };
 }
 

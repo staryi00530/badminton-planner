@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Player, SlotResult } from '../algorithm/types';
-import { excludeQuarantinedGames } from './quarantine';
+import { excludeUnavailableGames } from './quarantine';
 
 describe('quarantine cleanup accounting', () => {
   it('does not count removed games as played and returns their eligible teammates to waiting', () => {
@@ -14,7 +14,7 @@ describe('quarantine cleanup accounting', () => {
       sitting: [], repeatedCourts: [],
       playerState: players.map(player => ({ name: player.name, gender: player.gender, total: slot, conPlayed: slot, conRested: 0, playing: true, available: true })),
     }));
-    const cleaned = excludeQuarantinedGames({ schedule, gamesPlayed: Array(8).fill(2) }, players,
+    const cleaned = excludeUnavailableGames({ schedule, gamesPlayed: Array(8).fill(2) }, players,
       [{ slot: 1, court: 1 }], [{ slot: 2, court: 1 }], { s1c1: { a: '12', b: '10', applied: false, teamA: ['P5', 'P6'], teamB: ['P7', 'P8'] } });
     expect(cleaned.result.gamesPlayed).toEqual([0, 0, 0, 0, 2, 2, 2, 2]);
     expect(cleaned.result.schedule[0]!.sitting.map(player => player.name)).toEqual(['P2', 'P3', 'P4']);

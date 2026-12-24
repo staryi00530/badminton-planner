@@ -1,11 +1,12 @@
+import { hasLeft } from './availability';
 import type { Player } from '../algorithm/types';
 import type { PlannerResult, ScoresMap } from '../types';
 import type { GameRef } from './liveQueue';
 import { recomputeStats } from '../algorithm/scheduler';
 
 /** Remove stale upcoming games without losing ongoing/history records or their scores. */
-export function excludeQuarantinedGames(result: PlannerResult, players: Player[], liveGames: GameRef[], completedGames: GameRef[], scores: ScoresMap) {
-  const excluded = new Set(players.filter(p => p.quarantined).map(p => p.name));
+export function excludeUnavailableGames(result: PlannerResult, players: Player[], liveGames: GameRef[], completedGames: GameRef[], scores: ScoresMap, currentSlot = 1) {
+  const excluded = new Set(players.filter(p => p.quarantined || hasLeft(p, currentSlot)).map(p => p.name));
   const protectedKeys = new Set([...liveGames, ...completedGames].map(g => `${g.slot}:${g.court}`));
   const indices = new Map<string, number>();
   const schedule = result.schedule.map(slot => {
@@ -26,6 +27,9 @@ export function excludeQuarantinedGames(result: PlannerResult, players: Player[]
         return next == null ? [] : [next];
       }) };
   });
+  if (schedule.every((slot, i) => slot.courts.length === result.schedule[i]!.courts.length)) {
+    return { result, liveGames, completedGames, scores };
+  }
   const remapGames = (games: GameRef[]) => games.map(game => ({ ...game,
     court: indices.get(`${game.slot}:${game.court}`)!,
     // Keep the physical lane when a preceding unused court is removed.

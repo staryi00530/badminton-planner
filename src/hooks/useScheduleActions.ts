@@ -1,3 +1,4 @@
+import { hasLeft } from '../utils/availability';
 import { computeSkill as computePlayerSkill } from '../utils/skill';
 import { useCallback } from 'react';
 import type { ForcedFirstSlot, GeneratorYield, Player } from '../algorithm/types';
@@ -56,7 +57,9 @@ export function regenerationState(base: PlannerResult, players: Player[], comple
   const retained = migratePlayedGames(base, players, completed.filter(ref => ref.slot < targetSlot), scores, history);
   const provisional = actual.filter(ref => ref.slot < targetSlot).flatMap((ref, index) => {
     const record = makePlayedGame(base, players, ref, scores, actual, index);
-    return record ? [record] : [];
+    // A live lineup informs pairing and rotation, but no one has waited
+    // through that game yet. Completed snapshots retain their actual waits.
+    return record ? [{ ...record, waitingIds: [] }] : [];
   });
   return historyScheduleState(mergePlayedGames(retained, provisional), players, base.schedule.slice(0, targetSlot - 1));
 }
@@ -182,7 +185,7 @@ export function useScheduleActions({
       } catch (error) { fail(error); }
     }
     try {
-      const playersWithSkill = getPlayersWithAvailability().map(p => ({ ...p, skill: computeSkill(p.name, p.level) }));
+      const playersWithSkill = getPlayersWithAvailability().map(p => ({ ...p, ...(recoveringHistory && hasLeft(p, sourceCapacitySlot) ? { availTo: -1 } : {}), skill: computeSkill(p.name, p.level) }));
       const options = { ...getScheduleOptions(playersWithSkill), consumedSlots: courtsPerSlot.flatMap((count, i) => count === 0 ? [i + 1] : []) };
       hasCourtRestrictions = Boolean(options.courtRestrictions?.length);
       const snapshot = historyScheduleState(retained, playersWithSkill);
@@ -254,7 +257,9 @@ export function useScheduleActions({
     const targetSlotIdx = targetFromSlot - 1;
     const sourceWinLoss = overrideWinLoss ?? winLoss;
     const skillFor = (name: string, level?: Player['level']) => computePlayerSkill(basePlayers.find(p => p.name === name)?.statsKey ?? name, sourceWinLoss, level);
-    const playersWithSkill = applyAvailability(basePlayers).map(p => ({ ...p, skill: skillFor(p.name, p.level), ...(blockedForFirstSlot.has(p.name) && targetSlotIdx >= p.availFrom && targetSlotIdx <= p.availTo ? { availFrom: Math.max(p.availFrom, targetSlotIdx + 1) } : {}) }));
+    const attendanceSlot = Math.min(totalSlots, Math.max(baseResult.capacityProgressFloorSlot ?? 1, getFutureChangeBoundary(actualGames, [])));
+    const playersWithSkill = applyAvailability(basePlayers).map(p => ({ ...p,
+      ...(hasLeft(p, attendanceSlot) ? { availTo: -1 } : {}), skill: skillFor(p.name, p.level), ...(blockedForFirstSlot.has(p.name) && targetSlotIdx >= p.availFrom && targetSlotIdx <= p.availTo ? { availFrom: Math.max(p.availFrom, targetSlotIdx + 1) } : {}) }));
     logRosterSnapshot(playersWithSkill, 'regeneration', targetFromSlot);
     const retained = forcedFirstSlot && !Array.isArray(forcedFirstSlot)
       ? playedGames.filter(game => game.planId !== (baseResult.planId ?? 'legacy') || game.slot < targetFromSlot ||

@@ -66,4 +66,10 @@ export interface GeneratorYield {
   gamesPlayed: number[];
 }
 
-export type ForcedFirstSlot = number[] | { courts: number[][]; targetCourts?: number; laterCourts?: Record<number, number[][]> };
+export type ForcedFirstSlot = number[] | {
+  courts: number[][];
+  targetCourts?: number;
+  laterCourts?: Record<number, number[][]>;
+  /** Physical court occupants at the moment the next game is reshuffled. */
+  busyPlayers?: number[];
+};

@@ -1,3 +1,4 @@
+import { hasLeft } from './availability';
 import { reconcileWaitingClock, waitingPlayerStatuses, validWaitingClock } from './waitingClock';
 import type { SharePayload } from '../types';
 import { findCourtRestriction } from './courtRestrictions';
@@ -109,7 +110,7 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
     return roster.length === 4 && new Set(roster).size === 4 && allowedCourt(game) && roster.every(i =>
       i >= 0 && i < data.p.length && !data.q?.includes(i)
       && !data.runtime?.suspended?.includes(data.p[i]![0])
-      && (!data.availability?.[i] || (game.slot - 1 >= data.availability[i]!.from && game.slot - 1 <= data.availability[i]!.to)));
+      && (!data.availability?.[i] || (game.slot - 1 >= data.availability[i]!.from && game.slot - 1 <= data.availability[i]!.to && !hasLeft(data.availability[i]!, Math.max(boundary, game.slot)))));
   };
   const hasConflict = (game: GameRef, others: GameRef[]) => {
     const roster = new Set(indices(data, game));
@@ -144,7 +145,7 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
       const head = firstQueuedSharedGame(data, live, completed);
       const nextId = head ? sharedGameId(data, head.slot, head.court) : null;
       if (action.expectedNextGameId !== undefined && action.expectedNextGameId !== nextId) return null;
-      const played = makePlayedGame(decoded.result, decoded.players, { ...active, id: action.gameId }, decoded.scores, live, action.at ?? 0);
+      const played = makePlayedGame(decoded.result, decoded.players, { ...active, id: action.gameId }, decoded.scores, live, action.at ?? 0, boundary);
       if (!played) return null;
       data.history = mergePlayedGames(data.history, [played]);
       live = live.filter(item => !same(item, game));

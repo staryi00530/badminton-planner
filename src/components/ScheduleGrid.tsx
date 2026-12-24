@@ -1,3 +1,4 @@
+import { hasLeft } from '../utils/availability';
 import type { RefObject } from 'react';
 import type { Player, SlotResult } from '../algorithm/types';
 import { C } from '../constants';
@@ -72,7 +73,7 @@ export function ScheduleGame({ props, game, sessionActions = false, waitingReaso
     applySlotEditOnly={props.applySlotEditOnly}
     cancelSlotEdit={props.cancelSlotEdit}
     assignToPosition={props.assignToPosition}
-    editOptions={props.players.filter(p => !p.quarantined)}
+    editOptions={props.players.filter(p => !p.quarantined && !hasLeft(p, props.fromSlot))}
     updateScore={props.updateScore}
     liveGames={props.liveGames}
     completedGames={props.completedGames}

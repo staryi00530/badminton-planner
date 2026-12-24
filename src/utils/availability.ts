@@ -1,3 +1,8 @@
+/** A pending game can belong to a slot before the player actually left. */
+export function hasLeft(player: { leavesAt?: number | null }, currentSlot: number) {
+  return player.leavesAt != null && player.leavesAt < currentSlot - 1;
+}
+
 /**
  * Resolves each player's availFrom/availTo window for the session, based on the
  * stagger mode ('none' | 'group' | 'custom') and any per-player `leavesAt` cutoff.

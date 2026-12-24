@@ -1,3 +1,4 @@
+import { getFutureChangeBoundary } from '../utils/liveQueueTransition';
 import { reconcileWaitingClock, validWaitingClock } from '../utils/waitingClock';
 import { useCallback, useEffect, useReducer } from 'react';
 import { DEFAULT_GAME_MINUTES, DEFAULT_TOTAL_MINUTES } from '../constants';
@@ -170,8 +171,10 @@ function plannerReducer(state: PlannerState, action: PlannerAction): PlannerStat
       const finalize = (value: PlannerState) => ({ ...value, waitingClock: action.value.waitingClock !== undefined ? action.value.waitingClock : reconcileWaitingClock(state.waitingClock, state, value, Date.now(), { reset: value.historyEpoch !== state.historyEpoch }) });
       if (action.value.playedGames !== undefined) return finalize(next);
       let history = migratePlayedGames(state.result, state.players, state.completedGames, state.scores, state.playedGames);
+      const attendanceSlot = Math.min(next.result?.schedule.length ?? 0,
+        Math.max(next.result?.capacityProgressFloorSlot ?? 1, getFutureChangeBoundary(state.liveGames, next.completedGames)));
       for (const ref of next.completedGames) {
-        const record = makePlayedGame(next.result, next.players, ref, next.scores, state.liveGames);
+        const record = makePlayedGame(next.result, next.players, ref, next.scores, state.liveGames, Date.now(), attendanceSlot);
         if (!record) continue;
         const existing = history.find(game => samePlayedGame(game, record));
         if (!existing) history = mergePlayedGames(history, [record]);
