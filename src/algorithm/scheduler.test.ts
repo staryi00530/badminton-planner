@@ -5,6 +5,21 @@ import { MINIMUM_MATCHUP_QUALITY } from '../utils/gameQuality';
 import { matchingWaitingGroups } from './formatGroups';
 
 describe('adjacent-level courts', () => {
+  it('avoids a 5/3/3/4 women’s court when the same eight players can play closer games', () => {
+    const levels = [5, 3, 3, 4, 4, 5, 3, 3] as const;
+    const players = makePlayers(8, 8, 1).map((p, i): Player => ({ ...p, gender: 'F', level: levels[i]! }));
+    const ratings = new Map(players.map(p => [p.name, p.level!]));
+    for (let seed = 1; seed <= 30; seed++) {
+      const plan = generateSchedule(players, 1, [2], 0, null, null, { minimumMatchQuality: 10 }, seededRng(seed))!;
+      expect(plan.schedule[0]!.courts).toHaveLength(2);
+      for (const court of plan.schedule[0]!.courts) {
+        const values = [...court.teamA, ...court.teamB].map(p => ratings.get(p.name)!);
+        expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+
   it('keeps most courts within one level over a four-court session with 32 players', () => {
     const players = makePlayers(32, 0).map((player, index): Player => ({
       ...player,

@@ -1,7 +1,7 @@
 import type { ForcedFirstSlot, Player } from '../algorithm/types';
 import { findCourtRestriction } from './courtRestrictions';
 import type { CourtRestriction, PlannerResult, RuntimePatch, ScoresMap, WinLossMap } from '../types';
-import type { GameRef } from './liveQueue';
+import { queueStartSlot, readyLaneCount, type GameRef } from './liveQueue';
 
 type ScheduleLike = PlannerResult['schedule'];
 
@@ -75,12 +75,13 @@ export function reconcileFutureSessionChange(input: {
   delete laterCourts[boundarySlot];
 
   // Mirror the board's preview boundary when games have started out of order.
-  const firstVisible = Math.min(Math.max(1, ...actualGames.map(game => game.slot)), ...input.liveGames.map(game => game.slot));
-  const firstPending = input.result.schedule
+  const firstVisible = queueStartSlot(boundarySlot, input.liveGames, input.completedGames, input.result.capacityProgressFloorSlot);
+  const pending = input.result.schedule
     .filter(slot => slot.slot >= firstVisible)
     .flatMap(slot => slot.courts.map((_, court) => ({ slot: slot.slot, court })))
-    .find(candidate => !actualGames.some(game => game.slot === candidate.slot && game.court === candidate.court));
-  const reshufflingNext = firstPending?.slot === boundarySlot && firstPending.court === boundaryCourt;
+    .filter(candidate => !actualGames.some(game => game.slot === candidate.slot && game.court === candidate.court));
+  const preview = pending[readyLaneCount(input.targetCapacity, input.liveGames.length)];
+  const reshufflingNext = [pending[0], preview].some(game => game?.slot === boundarySlot && game.court === boundaryCourt);
   const busyPlayers = reshufflingNext ? input.liveGames.flatMap(game =>
     courtPlayers(input.result.schedule, game).map(name => indexByName.get(name) ?? -1)) : [];
 
@@ -206,7 +207,7 @@ function playableCandidate(
  * Inspect only the first queued game and one immediate lookahead. This keeps a
  * blocked queue from silently cascading through an arbitrary number of games.
  */
-export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 'capacity'>): QueuePromotionDecision {
+export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 'capacity'> & { reservedCount?: number }): QueuePromotionDecision {
   const completedKeys = new Set(input.completedGames.map(gameKey));
   const liveKeys = new Set(input.liveGames.map(gameKey));
   const liveNames = new Set(input.liveGames.flatMap(game => courtPlayers(input.schedule, game)));
@@ -215,7 +216,8 @@ export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 
     .flatMap(slot => slot.courts.map((_, court) => ({ slot: slot.slot, court })))
     .filter(game => game.slot >= (input.previewFromSlot ?? input.changedSlot + 1)
       && !completedKeys.has(gameKey(game)) && !liveKeys.has(gameKey(game))
-      && (input.previewFromSlot !== undefined || !findCourtRestriction(courtPlayers(input.schedule, game), input.courtRestrictions)));
+      && (input.previewFromSlot !== undefined || !findCourtRestriction(courtPlayers(input.schedule, game), input.courtRestrictions)))
+    .slice(input.reservedCount ?? 0);
   const blocked = (game: GameRef) => {
     const names = courtPlayers(input.schedule, game);
     return [...new Set([

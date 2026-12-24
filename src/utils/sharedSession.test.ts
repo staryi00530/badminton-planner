@@ -16,6 +16,14 @@ function session(): SharePayload {
 }
 
 describe('shared session transactions', () => {
+  it('keeps an open lane reservation separate from the next preview on finish', () => {
+    const base = session();
+    base.runtime!.live!.pop();
+    const saved = applySharedAction(base, { type: 'finish', id: 'finish', gameId: sharedGameId(base, 1, 0),
+      expectedNextGameId: sharedGameId(base, 2, 0) });
+    expect(saved?.runtime?.live).toMatchObject([{ slot: 2, court: 0, displayCourt: 0 }]);
+  });
+
   it('blocks an explicitly started or substituted lineup that contains a restricted pair', () => {
     const base = session();
     base.runtime = { live: [], completed: [] };

@@ -28,3 +28,12 @@ it('uses permanent identity and legacy aliases across renamed history', () => {
   expect(scoreGameQuality(next, { players: renamed, slot: 1, history: [old] }).breakdown.partners.raw).toBe(-2);
   expect(scoreGameQuality(next, { players: renamed, slot: 1, history: [court] }).breakdown.opponents.raw).toBe(-4);
 });
+
+it('penalizes a wide court even if the teams have close or equal totals', () => {
+  const points = (levels: Player['level'][]) => scoreGameQuality(court, {
+    slot: 1, players: players.map((p, i) => ({ ...p, level: levels[i] })),
+  }).breakdown.levels.points;
+  expect(points([5, 3, 3, 4])).toBe(-12);
+  expect(points([5, 3, 4, 4])).toBe(-8);
+  expect(points([4, 4, 3, 4])).toBe(-4);
+});

@@ -39,10 +39,12 @@ export function scoreGameQuality(court: Court, context: QualityContext, override
   const teams = [court.teamA, court.teamB];
   const samePair = (team: Court['teamA'], pair: Court['teamA']) => team.every(p => pair.some(q => samePlayer(p, q)));
   const history = context.history ?? [];
+  const levels = participants.map(p => resolve(p)?.level ?? 3);
+  const spreadPenalty = 2 * Math.max(0, Math.max(...levels) - Math.min(...levels) - 1) ** 2;
   const raw = {
     waiting: participants.reduce((sum, p) => sum + (context.waited?.[p.name] ?? 0), 0),
     gender: a === b ? 1 : -1,
-    levels: -Math.abs(court.teamA.reduce((sum, p) => sum + (resolve(p)?.level ?? 3), 0) - court.teamB.reduce((sum, p) => sum + (resolve(p)?.level ?? 3), 0)),
+    levels: -spreadPenalty - Math.abs(court.teamA.reduce((sum, p) => sum + (resolve(p)?.level ?? 3), 0) - court.teamB.reduce((sum, p) => sum + (resolve(p)?.level ?? 3), 0)),
     partners: -teams.reduce((sum, team) => sum + history.filter(h => [h.teamA, h.teamB].some(old => samePair(team, old))).length, 0),
     opponents: -court.teamA.reduce((sum, p) => sum + court.teamB.reduce((inner, q) => inner + history.filter(h => (h.teamA.some(x => samePlayer(x, p)) && h.teamB.some(x => samePlayer(x, q))) || (h.teamB.some(x => samePlayer(x, p)) && h.teamA.some(x => samePlayer(x, q)))).length, 0), 0),
     preferred: teams.filter(team => (context.preferredPairs ?? []).some(pair => samePair(team, [{ name: pair[0], gender: 'M' }, { name: pair[1], gender: 'M' }]))).length,

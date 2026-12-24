@@ -2,7 +2,7 @@ import { hasLeft } from './availability';
 import { reconcileWaitingClock, waitingPlayerStatuses, validWaitingClock } from './waitingClock';
 import type { SharePayload } from '../types';
 import { findCourtRestriction } from './courtRestrictions';
-import type { GameRef } from './liveQueue';
+import { queueStartSlot, readyLaneCount, type GameRef } from './liveQueue';
 import { computeCourtsPerSlot } from './courtsPerSlot';
 import { reconstructScheduleFromSharePayload } from './sharePayload';
 import { makePlayedGame, mergePlayedGames } from './playedHistory';
@@ -24,12 +24,20 @@ export function sharedGameId(data: SharePayload, slot: number, court: number): s
   return JSON.stringify(data.planId ? [data.planId, slot, court, lineup] : [slot, court, lineup]);
 }
 
+function sharedCapacity(data: SharePayload, live: GameRef[], completed: GameRef[]) {
+  const totalSlots = Math.max(1, ...data.slots.map(slot => slot.s));
+  const boundary = Math.min(totalSlots, Math.max(1, data.cfg?.capacityProgressFloorSlot ?? 1, ...live.map(g => g.slot + 1), ...completed.map(g => g.slot + 1)));
+  const capacity = computeCourtsPerSlot({ totalSlots, gameMinutes: data.cfg?.g ?? 15, numCourts: data.cfg?.c ?? 1,
+    extraCourt: data.cfg?.extraCourt ?? { enabled: false, startMin: 0, durationMin: 0 }, courtOverrides: data.cfg?.courtOverrides })[boundary - 1] ?? 1;
+  return { boundary, capacity };
+}
+
 export function firstQueuedSharedGame(data: SharePayload, live: GameRef[], completed: GameRef[]) {
   const latest = Math.max(0, ...live.map(game => game.slot), ...completed.map(game => game.slot));
   const boundary = Math.max(1, latest + 1, data.cfg?.capacityProgressFloorSlot ?? 1);
-  const firstVisible = Math.min(boundary, latest || boundary, ...live.map(game => game.slot));
+  const firstVisible = queueStartSlot(boundary, live, completed, data.cfg?.capacityProgressFloorSlot);
   return data.slots.flatMap(slot => (slot.c ?? []).map((_, court) => ({ slot: slot.s, court })))
-    .find(game => game.slot >= firstVisible && !completed.some(item => same(item, game)) && !live.some(item => same(item, game)));
+    .filter(game => game.slot >= firstVisible && !completed.some(item => same(item, game)) && !live.some(item => same(item, game)))[readyLaneCount(sharedCapacity(data, live, completed).capacity, live.length)];
 }
 
 export function commitSharedSnapshot(current: SharePayload | null, expectedRevision: number, next: SharePayload): SharePayload | null {
@@ -100,10 +108,7 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
   let completed = data.runtime?.completed ?? [];
   const history = data.actions ?? [];
   const acknowledgeDuplicate = () => ({ ...current, receipts: [...(current.receipts ?? []), action.id], revision: (current.revision ?? 0) + 1 });
-  const totalSlots = Math.max(1, ...data.slots.map(slot => slot.s));
-  const boundary = Math.min(totalSlots, Math.max(1, data.cfg?.capacityProgressFloorSlot ?? 1, ...live.map(g => g.slot + 1), ...completed.map(g => g.slot + 1)));
-  const capacity = computeCourtsPerSlot({ totalSlots, gameMinutes: data.cfg?.g ?? 15, numCourts: data.cfg?.c ?? 1,
-    extraCourt: data.cfg?.extraCourt ?? { enabled: false, startMin: 0, durationMin: 0 }, courtOverrides: data.cfg?.courtOverrides })[boundary - 1] ?? 1;
+  const { boundary, capacity } = sharedCapacity(data, live, completed);
   const allowedCourt = (game: GameRef) => !findCourtRestriction(indices(data, game).map(i => data.p[i]?.[0] ?? ''), decoded.courtRestrictions);
   const available = (game: GameRef) => {
     const roster = indices(data, game);

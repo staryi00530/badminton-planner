@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { SlotResult } from '../algorithm/types';
 import { C, FONT } from '../constants';
 import { courtNumberField, disabledControl, secondaryButton, settingsBox } from '../theme';
-import { liveQueueDebug } from '../utils/liveQueue';
+import { liveQueueDebug, queueStartSlot, readyLaneCount, type GameRef } from '../utils/liveQueue';
 import { findCourtRestriction } from '../utils/courtRestrictions';
 import type { CourtRestriction, StaggerMode } from '../types';
 import { LucideIcon } from './PlannerModals';
@@ -23,7 +23,7 @@ interface LiveSessionBoardProps extends ScheduleGridProps {
   qualityWeights?: QualityWeights;
   onQualityWeightsChange?: (weights: QualityWeights) => void;
   playedGames?: PlayedGame[];
-  onStartSessionTimers?: () => void;
+  onStartSessionTimers?: (target?: GameRef) => void;
   onAddVenueCourt?: (slot: number, number: string) => void;
   onReviewQueuedGame?: (court: number) => void;
   sessionTimersDisabled?: boolean;
@@ -45,8 +45,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     return slot?.courts[ref.court] ? [{ slot, court: ref.court, displayCourt: ref.displayCourt ?? ref.court, ref }] : [];
   });
   const liveKeys = new Set(live.map(game => key(game.slot.slot, game.court)));
-  const latestRuntimeSlot = Math.max(0, ...liveGames.map(game => game.slot), ...completedGames.map(game => game.slot));
-  const firstVisibleSlot = Math.min(fromSlot, latestRuntimeSlot || fromSlot, ...live.map(game => game.slot.slot));
+  const firstVisibleSlot = queueStartSlot(fromSlot, liveGames, completedGames, result.capacityProgressFloorSlot);
   const pending = allGames.filter(game => game.slot.slot >= firstVisibleSlot
     && !completed.has(key(game.slot.slot, game.court))
     && !liveKeys.has(key(game.slot.slot, game.court)));
@@ -84,7 +83,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     }).join('\n');
   };
   const laneGames = new Map<number, ScheduledGame>(live.map(game => [game.displayCourt, game]));
-  const readyGames = pending.slice(0, Math.max(0, capacity - live.length));
+  const readyGames = pending.slice(0, readyLaneCount(capacity, live.length));
   // Mirror physical lane preferences for display only; queue transitions stay in useLiveQueue.
   for (const game of readyGames) {
     const lane = game.court < capacity && !laneGames.has(game.court)
@@ -181,13 +180,13 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     {props.isAdmin && props.waitingPanel}
     {props.isAdmin && props.onStartSessionTimers && live.some(game => game.ref.startedAt == null) && (
       <section aria-label="Session timers" style={{ marginBottom: 16 }}>
-        <p style={{ color: C.textDim, fontSize: 12 }}>During preparation, timers wait. Select Start session timers when play begins. Timers already running keep their start times.</p>
+        <p style={{ color: C.textDim, fontSize: 12 }}>During preparation, timers wait. Start each court separately or start all remaining timers when play begins. Timers already running keep their start times.</p>
         <button type="button" onClick={() => props.onStartSessionTimers?.()} disabled={props.sessionTimersDisabled} style={{ background: C.accentDim, color: '#fff', border: 'none', borderRadius: 6, padding: '10px 16px', minHeight: 44, fontSize: 14, fontWeight: 700, fontFamily: FONT, cursor: props.sessionTimersDisabled ? 'not-allowed' : 'pointer', opacity: props.sessionTimersDisabled ? 0.6 : 1 }}>Start session timers</button>
       </section>
     )}
     {props.isAdmin && <section aria-label="Game quality" style={{ marginBottom: 16 }}><details>
       <summary>Game quality and weights</summary>
-      <p style={{ fontSize: 12 }}>Higher matchup points mean a better fit. Rotation priority and play eligibility are separate. {props.onQualityWeightsChange ? 'Weights apply to future generated team splits and compare planned games; current lineups remain unchanged.' : 'These local weights compare planned games; they do not change lineups.'} Waiting counts eligible completed games since last play; unknown levels use 3.</p>
+      <p style={{ fontSize: 12 }}>Higher matchup points mean a better fit. Rotation priority and play eligibility are separate. {props.onQualityWeightsChange ? 'Weights apply to future generated team splits and compare planned games; current lineups remain unchanged.' : 'These local weights compare planned games; they do not change lineups.'} Waiting counts eligible completed games since last play; unknown levels use 3. Level balance penalizes uneven team totals and gaps of two or more levels across the court.</p>
       <p>Projected average matchup: {projectedAverage == null ? 'No unplayed games' : `${projectedAverage.toFixed(1)} points across ${projections.length} unplayed games`}. Assumes retained completed history plus earlier projected games in plan order; waiting adds no points. {live.length} live games assessed separately.</p>
       {liveQualities.map(({ game, quality }) => {
         return <p key={`live:${key(game.slot.slot, game.court)}`}>Live Court {courtNumber(game.displayCourt)}: {quality.score} matchup points · {quality.format}{quality.formatCompromise && ` · ${quality.formatCompromise}`}</p>;
@@ -244,6 +243,10 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Current game</h3>
       <div className="schedule-grid court-row">
         {lanes.map(lane => <div key={lane.index} role="region" aria-label={`Court ${courtNumber(lane.index)}`} style={{ minWidth: 0 }}>
+          {props.isAdmin && props.onStartSessionTimers && lane.current && lane.current.ref.startedAt == null &&
+            <button type="button" style={{ ...secondaryButton, width: '100%', minHeight: 44 }}
+              disabled={props.sessionTimersDisabled} aria-label={`Start timer on Court ${courtNumber(lane.index)}`}
+              onClick={() => props.onStartSessionTimers?.(lane.current!.ref)}>Start timer · Court {courtNumber(lane.index)}</button>}
           {lane.game ? <ScheduleGame props={gameProps} game={{ ...lane.game, displayCourt: lane.index }} sessionActions waitingReason={lane.explanation} />
             : <div style={{ padding: '14px 16px', borderBottom: `1px solid ${C.border}`, overflowWrap: 'anywhere' }}>
               <h4 style={{ fontSize: 14, margin: '0 0 6px' }}>Court {courtNumber(lane.index)}</h4>
@@ -255,6 +258,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     </section>
     {(nextGames.length > 0 || (upcomingSlot && upcomingSlot.courts.length < capacity)) && <section className="match-center-next" style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Next game</h3>
+      {nextGames.length > 0 && <p style={{ fontSize: 12, color: C.textMuted }}>The first lineup goes to whichever court finishes next. If blocked, you choose how to proceed.</p>}
       {upcomingSlot && upcomingSlot.courts.length < capacity && <p role="status" style={{ color: C.amber, fontSize: 12 }}>Slot {upcomingSlot.slot}: fewer than four eligible players are available for every planned court. Current games remain on court.</p>}
       <div className="schedule-grid court-row">{nextGames.map(game => <ScheduleGame key={key(game.slot.slot, game.court)} props={gameProps} game={game} sessionActions waitingReason={waitingReason(game)} />)}</div>
     </section>}

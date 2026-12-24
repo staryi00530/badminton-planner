@@ -842,6 +842,22 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.getByRole('button',{name:'Past games (1)'})).toBeInTheDocument();
   });
 
+  it('starts one preparation clock and leaves it running when the other courts start', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000000);
+    try {
+      localStorage.removeItem('bp-result');
+      const { unmount } = render(<BadmintonPlanner />);
+      fireEvent.click(screen.getByRole('button', { name: /Generate/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Start timer on Court 2' }));
+      expect(JSON.parse(localStorage.getItem('bp-live-games')!).map((g: { startedAt?: number }) => g.startedAt)).toEqual([undefined, 1000000]);
+      unmount();
+      render(<BadmintonPlanner />);
+      clock.mockReturnValue(2000000);
+      fireEvent.click(screen.getByRole('button', { name: 'Start session timers' }));
+      expect(JSON.parse(localStorage.getItem('bp-live-games')!).map((g: { startedAt?: number }) => g.startedAt)).toEqual([2000000, 1000000]);
+    } finally { clock.mockRestore(); }
+  });
+
   it('keeps preparation untimed, starts court clocks together and restores them after refresh', async () => {
     const clock=vi.spyOn(Date,'now').mockReturnValue(1000000);
     try {

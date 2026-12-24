@@ -568,6 +568,11 @@ async function verifyQuarantine(newContext) {
     assert.equal((await stored('players')).find(p => p.name === 'Arm').level, 4);
     await page.getByRole('button', { name: /Generate/ }).click();
     await expect(page.getByRole('button', { name: 'Live session', exact: true })).toHaveAttribute('aria-current', 'page');
+    const lab = page.locator('summary').filter({ hasText: 'Session lab' }).locator('..');
+    const nav = name => page.getByRole('button', { name, exact: true });
+    await lab.locator('summary').first().click();
+    await nav('Save new events').click();
+    await nav('Pause feed').click();
     const excluded = ['Arm', 'Sitan', 'Eamon'];
     const generatedNames = async () => (await stored('result')).schedule.flatMap(slot => slot.courts.flatMap(c => [...c.teamA, ...c.teamB])).map(p => p.name);
     assert.ok((await generatedNames()).every(name => !excluded.includes(name)));
@@ -575,6 +580,14 @@ async function verifyQuarantine(newContext) {
     assert.equal(await page.getByText('Skip next', { exact: true }).count(), 0);
     await page.getByRole('button', { name: 'Quarantine Player 4', exact: true }).click();
     await expect(box.getByRole('button', { name: 'Return Player 4 to available' })).toBeVisible();
+
+    await nav('Resume feed').click();
+    await nav('Stop saving').click();
+    await nav('Download saved log').click();
+    await expect(lab.getByRole('status')).toHaveText(/Exported [1-9]/);
+    assert.ok(await lab.evaluate(el => el.scrollWidth <= el.clientWidth), 'session lab fits screen');
+    await lab.screenshot({ path: join(artifacts, `lab-${width}.png`) });
+    await lab.locator('summary').first().click();
     // A current game can finish; remaining games must keep the player excluded.
     const plan = await stored('result');
     assert.ok(plan.schedule.slice(1).flatMap(slot => slot.courts.flatMap(c => [...c.teamA, ...c.teamB])).every(p => ![...excluded, 'Player 4'].includes(p.name)));

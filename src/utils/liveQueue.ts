@@ -9,8 +9,15 @@ export interface GameRef {
   displayCourt?: number;
 }
 
-const LIVE_QUEUE_LOG_LIMIT = 2000;
-const liveQueueLogBuffer: Array<{ sequence: number; timestamp: string; label: string; details: Record<string, unknown> }> = [];
+export const LIVE_QUEUE_LOG_LIMIT = 2000;
+export interface QueueEvent { sequence: number; timestamp: string; label: string; details: Record<string, unknown> }
+const liveQueueLogBuffer: QueueEvent[] = [];
+const observers = new Set<(event: QueueEvent) => void>();
+export const recentQueueEvents = () => liveQueueLogBuffer.slice();
+export function observeQueueEvents(listener: (event: QueueEvent) => void) {
+  observers.add(listener);
+  return () => { observers.delete(listener); };
+}
 let liveQueueLogSequence = 0;
 let liveQueueDroppedEntries = 0;
 
@@ -19,7 +26,9 @@ export function liveQueueDebug(label: string, details: Record<string, unknown> =
   let snapshot: Record<string, unknown>;
   try { snapshot = JSON.parse(JSON.stringify(details)) as Record<string, unknown>; }
   catch { snapshot = { diagnosticError: 'Details could not be serialized' }; }
-  liveQueueLogBuffer.push({ sequence: ++liveQueueLogSequence, timestamp: new Date().toISOString(), label, details: snapshot });
+  const event = { sequence: ++liveQueueLogSequence, timestamp: new Date().toISOString(), label, details: snapshot };
+  liveQueueLogBuffer.push(event);
+  for (const listener of observers) listener(event);
   if (liveQueueLogBuffer.length > LIVE_QUEUE_LOG_LIMIT) { liveQueueLogBuffer.shift(); liveQueueDroppedEntries++; }
 }
 
@@ -28,6 +37,19 @@ export function exportLiveQueueLogs() {
     retention: { limit: LIVE_QUEUE_LOG_LIMIT, retained: liveQueueLogBuffer.length, dropped: liveQueueDroppedEntries,
       firstSequence: liveQueueLogBuffer[0]?.sequence ?? null, lastSequence: liveQueueLogBuffer.at(-1)?.sequence ?? null },
     logs: liveQueueLogBuffer }, null, 2);
+}
+
+// Keep pending courts in a partially played slot visible after a later slot
+// starts. Completely untouched slots before the session began stay behind.
+export function queueStartSlot(boundary: number, live: GameRef[], completed: GameRef[], floor = 1) {
+  const latest = Math.max(0, ...live.map(g => g.slot), ...completed.map(g => g.slot));
+  return Math.min(boundary, latest || boundary, ...live.map(g => g.slot),
+    ...completed.filter(g => g.slot >= floor).map(g => g.slot));
+}
+
+// Current game already displays one pending lineup for each open lane.
+export function readyLaneCount(capacity: number, liveCount: number) {
+  return Math.max(0, capacity - liveCount);
 }
 
 export function gameMatches(game: GameRef, slot: number, court: number) {
@@ -92,8 +114,8 @@ function validStartTime(value: unknown): value is number {
 }
 
 /** Start the prepared courts together without restarting any already-running clock. */
-export function startUntimedLiveGames(games: GameRef[], now = Date.now()): GameRef[] {
-  return games.map(game => validStartTime(game.startedAt) ? game : { ...game, startedAt: now });
+export function startUntimedLiveGames(games: GameRef[], now = Date.now(), target?: GameRef): GameRef[] {
+  return games.map(game => validStartTime(game.startedAt) || (target && !gameMatches(game, target.slot, target.court)) ? game : { ...game, startedAt: now });
 }
 
 /** Only activation creates a timer; legacy already-live games keep an unknown start. */

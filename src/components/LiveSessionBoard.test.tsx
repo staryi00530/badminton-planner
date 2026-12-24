@@ -183,6 +183,17 @@ describe('LiveSessionBoard', () => {
     expect(within(lane(2)).getByRole('button', { name: 'Start game' })).toBeEnabled();
   });
 
+  it('keeps the open lane lineup visible when a later slot starts first', () => {
+    render(<LiveSessionBoard {...props({
+      fromSlot: 3, liveCapacity: 2,
+      result: { schedule: [slot(1, schedule[0]!.courts.slice(0, 2)), schedule[1]!], gamesPlayed: [] },
+      completedGames: [{ slot: 1, court: 0 }],
+      liveGames: [{ slot: 2, court: 0, displayCourt: 0 }],
+    })} />);
+    expect(lane(2)).toHaveTextContent('SLOT 1');
+    expect(lane(2)).toHaveTextContent('P5');
+  });
+
   it('does not resurface unplayed games from slots before the current queue boundary', () => {
     const currentSlot = slot(3, [
       court(1, [21, 22, 23, 24]),

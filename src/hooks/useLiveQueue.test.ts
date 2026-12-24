@@ -44,6 +44,13 @@ function session(courts = 3, players = roster, regenerationFails = false) {
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
 describe('useLiveQueue future session changes with the real scheduler', () => {
+  it('promotes the first Next game when another lineup is already in Current game', () => {
+    const { result } = session(2);
+    act(() => result.current.patchState({ liveGames: [{ slot: 1, court: 0, displayCourt: 0 }] }));
+    act(() => result.current.toggleLiveGame(1, 0));
+    expect(result.current.state.liveGames).toMatchObject([{ slot: 2, court: 0, displayCourt: 0 }]);
+  });
+
   it('proposes substitutions for a shared open court without changing saved progress and prefers actual waiting history', () => {
     const { result } = session(2);
     const plan = structuredClone(result.current.state.result!);

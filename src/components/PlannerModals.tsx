@@ -62,7 +62,7 @@ export function QueuePromotionModal({ prompt, onUseLookahead, onSubstitute, onCa
         ))} {prompt.blockedPlayers.length === 1 ? 'is' : 'are'} still playing or unavailable for this game</>}.
       </p>
       <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px 10px', marginBottom: 12 }}>
-        <div style={{ fontSize: 10, color: C.textMuted, textTransform: 'uppercase', marginBottom: 4 }}>First queued game</div>
+        <div style={{ fontSize: 10, color: C.textMuted, textTransform: 'uppercase', marginBottom: 4 }}>First queued game · Slot {prompt.firstGame.slot}</div>
         <div style={{ fontSize: 13, fontWeight: 600 }}>{formatLineup(prompt.firstGame.players)}</div>
         {prompt.replacements.length > 0 && (
           <div style={{ fontSize: 12, color: C.amber, marginTop: 6 }}>
@@ -92,7 +92,7 @@ export function QueuePromotionModal({ prompt, onUseLookahead, onSubstitute, onCa
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {prompt.lookaheadGame && (
           <button onClick={() => onUseLookahead(court)} aria-label="Use next playable game" style={primaryButton}>
-            Use next playable game
+            Use next playable game · Slot {prompt.lookaheadGame.slot}
             <span style={{ display: 'block', fontSize: 11, fontWeight: 400, opacity: 0.85, marginTop: 2 }}>{formatLineup(prompt.lookaheadGame.players)}</span>
           </button>
         )}

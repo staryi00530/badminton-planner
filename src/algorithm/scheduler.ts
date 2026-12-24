@@ -282,6 +282,7 @@ function packAdjacentLevels(
   consecutivePlayed: number[],
   restrictions: Array<[number, number]>,
   courtGroupHistory: Set<string>,
+  preferences: Array<[number, number]>,
 ) {
   const cost = (court: number[]) => Math.max(0, courtLevelSpan(court, players) - 1) ** 2;
   const ready = (court: number[]) => Number(court.every(index => consecutivePlayed[index] === 0));
@@ -291,6 +292,7 @@ function packAdjacentLevels(
   const startingCost = groups.reduce((total, court) => total + cost(court), 0);
   if (groups.length < 2 || groups.length > 5 || startingCost === 0) return groups;
 
+  const together = preferences.filter(([x, y]) => groups.some(g => g.includes(x) && g.includes(y)));
   const selected = groups.flat().sort((a, b) => (players[a]!.level ?? 3) - (players[b]!.level ?? 3));
   type Candidate = { court: number[]; mask: number; cost: number; ready: number; odd: number; mixed: number; repeat: number };
   const candidates: Candidate[][] = selected.map(() => []);
@@ -298,6 +300,7 @@ function packAdjacentLevels(
     for (let c = b + 1; c < selected.length - 1; c++) for (let d = c + 1; d < selected.length; d++) {
       const court = [selected[a]!, selected[b]!, selected[c]!, selected[d]!];
       if (restrictions.some(([x, y]) => court.includes(x) && court.includes(y))) continue;
+      if (together.some(([x, y]) => court.includes(x) !== court.includes(y))) continue;
       const women = mixed(court);
       const odd = women % 2;
       if (odd > maxOdd) continue;
@@ -489,8 +492,8 @@ export function* generateScheduleGen(
         const additional = repairCourtGroups(courtsToBuild.slice(courtsForced.length), available.filter(player => !forcedSet.has(player)), options.courtRestrictions);
         courtsToBuild = [...courtsForced, ...additional];
       }
-      if (targetCourts >= 4) {
-        const additional = packAdjacentLevels(courtsToBuild.slice(courtsForced.length), players, consecutivePlayed, options.courtRestrictions ?? [], courtGroupHistory);
+      if (targetCourts >= 2) {
+        const additional = packAdjacentLevels(courtsToBuild.slice(courtsForced.length), players, consecutivePlayed, options.courtRestrictions ?? [], courtGroupHistory, options.preferredPairs ?? []);
         courtsToBuild = [...courtsForced, ...additional];
       }
       const unlocked = courtsToBuild.slice(courtsForced.length);
@@ -500,11 +503,12 @@ export function* generateScheduleGen(
       if (busy.size) {
         const selected = new Set([...selectedForced, ...unlocked.flat()]);
         prioritizeReadyCourt(unlocked, available.filter(i => !selected.has(i)), busy, players, options, gamesPlayed, consecutiveRested, courtGroupHistory);
-        for (const group of unlocked) {
-          const women = group.filter(i => players[i]!.gender === 'F');
-          const men = group.filter(i => players[i]!.gender === 'M');
-          if (women.length === 2) group.splice(0, 4, women[0]!, men[0]!, women[1]!, men[1]!);
-        }
+      }
+      for (const group of unlocked) {
+        const women = group.filter(i => players[i]!.gender === 'F');
+        const men = group.filter(i => players[i]!.gender === 'M');
+        if (women.length === 2 && players[group[0]!]!.gender === players[group[1]!]!.gender)
+          group.splice(0, 4, women[0]!, men[0]!, women[1]!, men[1]!);
       }
       courtsToBuild = [...courtsForced, ...unlocked];
       const courts: Court[] = [];
@@ -942,8 +946,8 @@ export function* generateScheduleGen(
         selected = courtGroups.flat();
       }
     }
-    if (!isForcedSlot && courtsThisSlot >= 4) {
-      const groupedByLevel = packAdjacentLevels(courtGroups, players, consecutivePlayed, options.courtRestrictions ?? [], courtGroupHistory);
+    if (!isForcedSlot && courtsThisSlot >= 2) {
+      const groupedByLevel = packAdjacentLevels(courtGroups, players, consecutivePlayed, options.courtRestrictions ?? [], courtGroupHistory, options.preferredPairs ?? []);
       if (groupedByLevel !== courtGroups) courtGroups.splice(0, courtGroups.length, ...groupedByLevel);
     }
     type Team = [number, number];
@@ -981,7 +985,7 @@ export function* generateScheduleGen(
           (!fromRest || (gamesPlayed[first] === gamesPlayed[second] && consecutivePlayed[first] === consecutivePlayed[second]
             && consecutiveRested[first] === consecutiveRested[second])),
         (before, after) => (!courtGroupHistory.has(groupKey(after)) || courtGroupHistory.has(groupKey(before))) &&
-          (courtsThisSlot < 4 || courtLevelSpan(after, players) <= Math.max(1, courtLevelSpan(before, players))) &&
+          courtLevelSpan(after, players) <= Math.max(1, courtLevelSpan(before, players)) &&
           !(options.courtRestrictions ?? []).some(([a, b]) => after.includes(a) && after.includes(b)),
       );
       selected = courtGroups.flat();
