@@ -471,6 +471,37 @@ describe('BadmintonPlanner live game flow', () => {
       },
     );
 
+    it('shows three current courts when a recovered plan still has five-court slots before slot 6', async () => {
+      const plan = seed(5);
+      plan.schedule[5]!.courts = plan.schedule[5]!.courts.slice(0, 3);
+      localStorage.setItem('bp-result', JSON.stringify({ ...plan, capacityProgressFloorSlot: 6 }));
+      localStorage.setItem('bp-numCourts', '3');
+      localStorage.setItem('bp-courtOverrides', JSON.stringify({ 3: 5, 6: 3 }));
+      localStorage.setItem('bp-live-games', JSON.stringify([0, 1, 2].map(court => ({ slot: 3, court, displayCourt: court }))));
+      render(<BadmintonPlanner />);
+      expect(within(sectionFor('Current game')).getAllByRole('region', { name: /^Court / })).toHaveLength(3);
+      expect(stored('bp-result').schedule[4].courts).toHaveLength(5);
+      expect(stored('bp-courtOverrides')).toEqual({ 3: 5, 6: 3 });
+    });
+
+    it('refreshes venue fields and current lanes when three courts are selected over a five-court override', async () => {
+      const user = userEvent.setup();
+      seed(5);
+      localStorage.setItem('bp-numCourts', '3');
+      localStorage.setItem('bp-courtOverrides', JSON.stringify({ 1: 5 }));
+      localStorage.setItem('bp-court-numbers', JSON.stringify([2, 4, 6, 8, 10]));
+      render(<BadmintonPlanner />);
+      await user.click(screen.getByRole('button', { name: 'Setup' }));
+      const settings = screen.getByText('Session settings');
+      await user.click(settings);
+      await user.click(within(settings.closest('details')!).getByRole('button', { name: '3' }));
+      expect(screen.getAllByLabelText(/^Court position/)).toHaveLength(3);
+      await user.click(screen.getByRole('button', { name: 'Live session' }));
+      const current = within(sectionFor('Current game'));
+      expect(current.getAllByRole('region', { name: /^Court / }).map(el => el.getAttribute('aria-label')))
+        .toEqual(['Court 2', 'Court 4', 'Court 6']);
+    });
+
     it.each([2, 3, 4, 5])('changes %i courts future-only from Live and Setup, retaining scores and next-game capacity', async courts => {
       const user = userEvent.setup();
       const original = seed(courts);

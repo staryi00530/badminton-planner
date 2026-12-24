@@ -1198,6 +1198,7 @@ function BadmintonPlanner() {
     liveCapacity={liveCapacity}
     changeSlot={changeSlot}
     changeCapacity={liveCapacity}
+    plannedCourtsPerSlot={getCourtsPerSlot()}
     queueAdjustment={queueAdjustment}
     staggerMode={staggerMode}
     onStartSessionTimers={startSessionTimers}
@@ -1367,7 +1368,15 @@ function BadmintonPlanner() {
           scheduleActive={Boolean(result)}
           players={players}
           preferredPairs={preferredPairs}
-          patchState={patchState}
+          patchState={patch => {
+            // An explicit selection supersedes an inherited live override,
+            // even when the same base count is already highlighted.
+            if (patch.numCourts !== undefined && changeSlot <= totalSlots &&
+              Object.keys(courtOverrides).some(slot => Number(slot) <= changeSlot)) {
+              const next = computeCourtsPerSlot({ totalSlots, gameMinutes, numCourts: patch.numCourts, extraCourt });
+              patchState({ ...patch, courtOverrides: { ...courtOverrides, [changeSlot]: next[changeSlot - 1]! } });
+            } else patchState(patch);
+          }}
         />
 
         {selectedTab === 'setup' && (!sharedTarget || isAdmin) && (

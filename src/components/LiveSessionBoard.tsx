@@ -17,6 +17,7 @@ interface LiveSessionBoardProps extends ScheduleGridProps {
   staggerMode?: StaggerMode;
   changeSlot?: number;
   changeCapacity?: number;
+  plannedCourtsPerSlot?: number[];
   courtRestrictions?: CourtRestriction[];
   preferredQualityPairs?: Array<[string, string]>;
   qualityWeights?: QualityWeights;
@@ -57,7 +58,12 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   const lastSlot = Math.max(0, ...result.schedule.map(slot => slot.slot));
   const canChange = changeSlot <= lastSlot;
   const upcomingSlot = result.schedule.find(slot => slot.slot >= changeSlot);
-  const laneCount = Math.min(5, Math.max(capacity, ...result.schedule.map(slot => slot.courts.length), ...live.map(game => game.displayCourt + 1)));
+  // Recovered slots can contain more queued games than physical courts.
+  // Only show extra lanes for live games or an actual upcoming expansion.
+  const upcomingCapacity = Math.max(capacity, ...result.schedule
+    .filter(slot => slot.slot >= changeSlot)
+    .map(slot => Math.min(slot.courts.length, props.plannedCourtsPerSlot?.[slot.slot - 1] ?? slot.courts.length)));
+  const laneCount = Math.min(5, Math.max(upcomingCapacity, ...live.map(game => game.displayCourt + 1)));
   const busyPlayers = new Map<string, number>();
   for (const game of live) {
     const court = game.slot.courts[game.court];
@@ -95,7 +101,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     const explanation = notYetAvailable ? 'This court is not available in the current slot.'
       : unfilled ? 'Fewer than four eligible players are available for this court.' : reason;
     return { index, game, current, explanation, status: current ? 'Live' : explanation ? 'Waiting' : game ? 'Ready' : 'Done' };
-  });
+  }).filter(lane => lane.index < upcomingCapacity || lane.current);
   const upcoming = pending.slice(readyGames.length);
   const nextGames = upcoming.slice(0, capacity);
   const futureGames = upcoming.slice(capacity);
@@ -233,7 +239,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
       </p>}
     </section>
     <div className="court-board-scroll" role="region" aria-label="Court rows" tabIndex={0}>
-    <div className="court-board" style={{ '--court-columns': Math.max(1, laneCount) } as CSSProperties}>
+    <div className="court-board" style={{ '--court-columns': Math.max(1, lanes.length) } as CSSProperties}>
     <section className="match-center-current" style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Current game</h3>
       <div className="schedule-grid court-row">
