@@ -3,7 +3,7 @@ import type { Player } from '../algorithm/types';
 import { C } from '../constants';
 import { field, secondaryButton, settingsBox } from '../theme';
 import type { PlayedGame } from '../utils/playedHistory';
-import { LIVE_QUEUE_LOG_LIMIT, observeQueueEvents, recentQueueEvents } from '../utils/liveQueue';
+import { LIVE_QUEUE_LOG_LIMIT, latestScheduleEvents, observeQueueEvents, recentQueueEvents } from '../utils/liveQueue';
 import { analyzeGames, archiveEvents } from '../utils/sessionLab';
 
 const button = { ...secondaryButton, minHeight: 44 };
@@ -66,7 +66,10 @@ export default function SessionLab({ visible, games, players, download }: {
   const [message, setMessage] = useState('');
   const fail = () => { setSaving(false); setMessage('Browser storage unavailable. Download the current page log instead.'); };
   useEffect(() => {
-    if (saving) return observeQueueEvents(event => { void archiveEvents(event).catch(fail); });
+    if (!saving) return;
+    const save = (event: ReturnType<typeof recentQueueEvents>[number]) => { void archiveEvents(event).catch(fail); };
+    latestScheduleEvents().forEach(save);
+    return observeQueueEvents(save);
   }, [saving]);
   async function saved(clear: boolean) {
     try {
@@ -90,7 +93,7 @@ export default function SessionLab({ visible, games, players, download }: {
       <h4 style={{ marginBottom: 0 }}>Live event log</h4>
       <EventFeed />
       <button style={button} onClick={download}>Download page log</button>
-      <p>Save new events, including player names, on this browser. Recording stops on reload, admin lock or session close. The latest {LIVE_QUEUE_LOG_LIMIT} saved events remain until cleared or browser storage expires.</p>
+      <p>Save the latest available scheduler run and new events on this browser, including names and ratings. Recording stops on reload, admin lock or session close. The latest {LIVE_QUEUE_LOG_LIMIT} saved events remain until cleared or browser storage expires.</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <button style={button} onClick={() => { setMessage(''); setSaving(!saving); }}>{saving ? 'Stop saving' : 'Save new events'}</button>
         <button style={button} onClick={() => void saved(false)}>Download saved log</button>

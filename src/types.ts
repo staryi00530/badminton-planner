@@ -126,6 +126,7 @@ export interface SharePayload {
 }
 
 export interface SharedFinishAction {
+  batch?: Array<{ game: GameRef; gameId: string; playedGameId: string }>;
   id: string;
   gameId: string;
   game: GameRef;

@@ -509,6 +509,11 @@ it('reshuffles the head of a queue before later live courts without scheduling t
   const earlier = { ...live[0]!, slot: 1, court: 0 };
   act(() => result.current.patchState({ liveGames: [earlier, ...live.slice(1)], completedGames: [] }));
   act(() => result.current.reshuffleFromCourt(1, 1));
+  const request = JSON.parse(exportLiveQueueLogs()).logs.findLast((e: { label: string }) => e.label === 'reshuffle:requested');
+  expect(request.details.players).toHaveLength(roster.length);
+  expect(request.details.players).toContainEqual(expect.objectContaining({
+    name: earlier.players[0], status: 'playing', gamesPlayed: 0, gamesWaited: 0, waitMs: null, quarantined: false, left: false,
+  }));
   const next = result.current.state.result!.schedule[0]!.courts[1]!;
   expect([...next.teamA, ...next.teamB].some(p => busy.has(p.name))).toBe(false);
   expect(result.current.state.result!.schedule[2]!.courts[1]).toEqual(plan.schedule[2]!.courts[1]);

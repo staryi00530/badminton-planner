@@ -58,6 +58,7 @@ export function normalizeUnstartedMixedCourts(schedule: SlotResult[], lockedGame
 // ─── Algorithm ───────────────────────────────────────────────────────────────
 
 export interface ScheduleOptions {
+  trace?: { record: (decision: unknown) => void; finish: () => void };
   /** One-based logical slots whose full budget was consumed by retained history. */
   consumedSlots?: number[];
   preferMixedTeams?: boolean; // pack 2F+2M on one court rather than spreading 1F per court
@@ -232,11 +233,11 @@ function retryLowQualityCourts(
   groups: number[][],
   reserves: number[],
   minimum: number,
-  score: (group: number[]) => number,
+  score: (group: number[], owner: number[]) => number,
   canExchange: (first: number, second: number, fromRest: boolean) => boolean,
   canReplace: (before: number[], after: number[]) => boolean,
 ) {
-  const scores = groups.map(score);
+  const scores = groups.map(group => score(group, group));
   let attempts = 32;
   const weakCourts = scores.map((_, index) => index).sort((a, b) => scores[a]! - scores[b]!);
   for (const court of weakCourts) {
@@ -254,8 +255,8 @@ function retryLowQualityCourts(
           right[j] = first;
           if (!canReplace(current, left) || (!fromRest && !canReplace(group, right))) continue;
           attempts--;
-          const leftScore = score(left);
-          const rightScore = fromRest ? 0 : score(right);
+          const leftScore = score(left, current);
+          const rightScore = fromRest ? 0 : score(right, group);
           const otherScore = fromRest ? 0 : scores[other]!;
           const oldWorst = fromRest ? scores[court]! : Math.min(scores[court]!, otherScore);
           const newWorst = fromRest ? leftScore : Math.min(leftScore, rightScore);
@@ -423,6 +424,56 @@ export function* generateScheduleGen(
     // forcedFirstSlot can be:
     //   - number[]            — flat list of selected player indices (auto-pair)
     //   - { courts: [[...]] } — explicit court layout, skip phase 1-3 entirely
+    type Team = [number, number];
+    type Pairing = [Team, Team];
+    const genderType = (team: Team) => {
+      const a = players[team[0]]!.gender;
+      const b = players[team[1]]!.gender;
+      return a === b ? `${a}${b}` : 'MF';
+    };
+    const viablePairings = ([a, b, c, d]: number[]): Pairing[] => {
+      const all: Pairing[] = [[[a!, b!], [c!, d!]], [[a!, c!], [b!, d!]], [[a!, d!], [b!, c!]]];
+      const mixed = all.filter(([first, second]) => genderType(first) === 'MF' && genderType(second) === 'MF');
+      return mixed.length ? mixed : all;
+    };
+    const qualityContext = {
+      players, slot: slot + 1,
+      preferredPairs: (options.preferredPairs ?? []).map(([a, b]): [string, string] => [players[a]!.name, players[b]!.name]),
+    };
+    const assess = ([a, b]: Pairing) => {
+      const { score, breakdown } = scoreGameQuality({
+        court: 1, teamA: [players[a[0]]!, players[a[1]]!], teamB: [players[b[0]]!, players[b[1]]!],
+      }, qualityContext, options.qualityWeights);
+      const partners = -((partnerCount[a[0]]![a[1]] ?? 0) + (partnerCount[b[0]]![b[1]] ?? 0)) * breakdown.partners.weight;
+      const opponents = -a.reduce((sum, x) => sum + b.reduce((inner, y) => inner + (opponentCount[x]![y] ?? 0), 0), 0) * breakdown.opponents.weight;
+      return { score: score + partners + opponents, points: { gender: breakdown.gender.points, levels: breakdown.levels.points,
+        preferred: breakdown.preferred.points, partners, opponents } };
+    };
+    const matchupScore = (pair: Pairing) => assess(pair).score;
+    const describe = (pair: Pairing) => ({ teams: pair.map(team => team.map(i => players[i]!.name)), ...assess(pair) });
+    const pairKey = (pair: Pairing) => pair.map(team => [...team].sort().join(',')).sort().join('/');
+    // Save scores at evaluation time, before other courts update the history matrices.
+    const trials = new Map<number[], Map<string, ReturnType<typeof describe>>>();
+    const scoreTrial = (group: number[], owner: number[]) => {
+      const pairs = viablePairings(group);
+      if (!options.trace) return Math.max(...pairs.map(matchupScore));
+      const seen = trials.get(owner) ?? new Map<string, ReturnType<typeof describe>>();
+      trials.set(owner, seen);
+      return Math.max(...pairs.map(pair => {
+        const choice = describe(pair);
+        seen.set(pairKey(pair), choice);
+        return choice.score;
+      }));
+    };
+    const record = (court: number, selected: Pairing, group: number[], mode: string, evaluated: Pairing[]) => {
+      if (!options.trace) return;
+      const distinct = new Map(trials.get(group));
+      for (const pair of evaluated) distinct.set(pairKey(pair), describe(pair));
+      distinct.delete(pairKey(selected));
+      const alternatives = [...distinct.values()].sort((a, b) => b.score - a.score).slice(0, 3);
+      options.trace.record({ slot: slot + 1, court: court + 1, mode, selected: describe(selected),
+        alternativesConsidered: distinct.size, alternatives });
+    };
     const isForcedSlot = Array.isArray(forcedFirstSlot) && slot === startFrom;
     if (forcedLayout && hasPreservedCourts) {
       const forced = forcedLayout;
@@ -520,7 +571,7 @@ export function* generateScheduleGen(
           teamA: [players[a1] as PlayerInGame, players[a2] as PlayerInGame],
           teamB: [players[b1] as PlayerInGame, players[b2] as PlayerInGame],
         });
-        partnerCount[a1]![a2]!;
+        record(c, [[a1, a2], [b1, b2]], cf, c < courtsForced.length ? 'locked' : 'fill-open-court', []);
         partnerCount[a1]![a2] = (partnerCount[a1]![a2] ?? 0) + 1;
         partnerCount[a2]![a1] = (partnerCount[a2]![a1] ?? 0) + 1;
         partnerCount[b1]![b2] = (partnerCount[b1]![b2] ?? 0) + 1;
@@ -950,36 +1001,11 @@ export function* generateScheduleGen(
       const groupedByLevel = packAdjacentLevels(courtGroups, players, consecutivePlayed, options.courtRestrictions ?? [], courtGroupHistory, options.preferredPairs ?? []);
       if (groupedByLevel !== courtGroups) courtGroups.splice(0, courtGroups.length, ...groupedByLevel);
     }
-    type Team = [number, number];
-    type Pairing = [Team, Team];
-    const genderType = (team: Team) => {
-      const a = players[team[0]]!.gender;
-      const b = players[team[1]]!.gender;
-      return a === b ? `${a}${b}` : 'MF';
-    };
-    const viablePairings = ([a, b, c, d]: number[]): Pairing[] => {
-      const all: Pairing[] = [[[a!, b!], [c!, d!]], [[a!, c!], [b!, d!]], [[a!, d!], [b!, c!]]];
-      const mixed = all.filter(([first, second]) => genderType(first) === 'MF' && genderType(second) === 'MF');
-      return mixed.length ? mixed : all;
-    };
-    const qualityContext = {
-      players, slot: slot + 1,
-      preferredPairs: (options.preferredPairs ?? []).map(([a, b]): [string, string] => [players[a]!.name, players[b]!.name]),
-    };
-    const matchupScore = ([a, b]: Pairing) => {
-      const quality = scoreGameQuality({
-        court: 1, teamA: [players[a[0]]!, players[a[1]]!], teamB: [players[b[0]]!, players[b[1]]!],
-      }, qualityContext, options.qualityWeights);
-      // The matrices include retained history and earlier projected games.
-      return quality.score - ((partnerCount[a[0]]![a[1]] ?? 0) + (partnerCount[b[0]]![b[1]] ?? 0)) * (options.qualityWeights?.partners ?? 3)
-        - a.reduce((sum, x) => sum + b.reduce((inner, y) => inner + (opponentCount[x]![y] ?? 0), 0), 0) * (options.qualityWeights?.opponents ?? 1);
-    };
-
     if (!isForcedSlot && options.minimumMatchQuality !== undefined && courtGroups.length) {
       const reserves = available.filter(player => !selected.includes(player));
       retryLowQualityCourts(
         courtGroups, reserves, options.minimumMatchQuality,
-        group => Math.max(...viablePairings(group).map(matchupScore)),
+        scoreTrial,
         (first, second, fromRest) => players[first]!.gender === players[second]!.gender &&
           (consecutivePlayed[first] === 0) === (consecutivePlayed[second] === 0) &&
           (!fromRest || (gamesPlayed[first] === gamesPlayed[second] && consecutivePlayed[first] === consecutivePlayed[second]
@@ -997,7 +1023,6 @@ export function* generateScheduleGen(
       const firstTimed = courtGroups.findIndex(group => readyAt(group) > 0);
       const nextGroup = courtGroups[firstTimed];
       if (nextGroup) {
-        const score = (group: number[]) => Math.max(...viablePairings(group).map(matchupScore));
         const allowed = (before: number[], after: number[]) =>
           courtLevelSpan(after, players) <= Math.max(1, courtLevelSpan(before, players)) &&
           (!courtGroupHistory.has(groupKey(after)) || courtGroupHistory.has(groupKey(before))) &&
@@ -1013,7 +1038,7 @@ export function* generateScheduleGen(
             next[a] = other[b]!;
             rest[b] = nextGroup[a]!;
             if (readyAt(next) >= readyAt(nextGroup) || !allowed(nextGroup, next) || !allowed(other, rest)
-              || score(next) < score(nextGroup) || score(rest) < score(other)) continue;
+              || scoreTrial(next, nextGroup) < scoreTrial(nextGroup, nextGroup) || scoreTrial(rest, other) < scoreTrial(other, other)) continue;
             nextGroup[a] = next[a]!;
             other[b] = rest[b]!;
           }
@@ -1074,6 +1099,7 @@ export function* generateScheduleGen(
         }
       }
 
+      record(c, bestPairing, courtGroups[c]!, 'scored', pairingsToScore);
       const [teamA, teamB] = bestPairing;
       courts.push({
         court: c + 1,
@@ -1121,6 +1147,7 @@ export function* generateScheduleGen(
     schedule.push({ slot: slot + 1, courts, sitting, playerState, repeatedCourts });
     yield { schedule: [...schedule], gamesPlayed: [...gamesPlayed] };
   }
+  options.trace?.finish();
 }
 
 // Synchronous wrapper — collects all yields and returns the final result

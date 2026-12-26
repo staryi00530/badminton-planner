@@ -1,3 +1,4 @@
+import { diagnosticRun } from '../utils/schedulerDiagnostics';
 import { hasLeft } from '../utils/availability';
 import { computeSkill as computePlayerSkill } from '../utils/skill';
 import { useCallback } from 'react';
@@ -123,7 +124,7 @@ export function useScheduleActions({
     const planId = crypto.randomUUID();
     const historyEpochAfter = resetHistory ? historyEpoch + 1 : historyEpoch;
     const generationIntent = {
-      generationId: planId, intent: resetHistory ? 'reset-history' : 'keep-history', resetHistory,
+      generationId: planId, previousPlanId: result?.planId ?? null, intent: resetHistory ? 'reset-history' : 'keep-history', resetHistory,
       capacityIntent: recoveringHistory ? 'history-recovery' : 'fresh-configuration',
       historyCountBefore: historyBefore.length, retainedHistoryCount: retained.length,
       historyEpochBefore: historyEpoch, historyEpochAfter, configuredNumCourts: configuredNumCourts ?? null,
@@ -157,7 +158,7 @@ export function useScheduleActions({
         const { value, done } = gen.next();
         if (value) {
           lastValue = value;
-          liveQueueDebug('generate:progress', { completedSlots: value.schedule.length, totalSlots });
+          liveQueueDebug('generate:progress', { generationId: planId, completedSlots: value.schedule.length, totalSlots });
           patchState({ genSlot: value.schedule.length });
         }
         if (done) {
@@ -198,7 +199,8 @@ export function useScheduleActions({
       liveQueueDebug('generate:start', { ...generationIntent, historyResetApplied: false, totalSlots, courtsPerSlot, playerCount: playersWithSkill.length, options,
         firstPlayableSlot: firstIndex + 1, initialNominalCapacity: nominalCourts[firstIndex] ?? 0,
       });
-      gen = generateScheduleGen(playersWithSkill, totalSlots, courtsPerSlot, firstIndex, snapshot, null, options);
+      gen = generateScheduleGen(playersWithSkill, totalSlots, courtsPerSlot, firstIndex, snapshot, null,
+        ...diagnosticRun(planId, playersWithSkill, courtsPerSlot, firstIndex, snapshot, null, options));
       requestAnimationFrame(step);
     } catch (error) { fail(error); }
   }, [computeSkill, getCourtsPerSlot, getPlayersWithAvailability, getScheduleOptions, isGenerating, patchState, players, totalSlots, result, scores, liveGames, completedGames, courtOverrides, suspendedPlayerNames, fromSlot, fromSlotCourts, isConfirmed, scheduleDirty, loadedPlanId, activeTab, playedGames, historyEpoch, configuredNumCourts, recordUndo]);
@@ -224,7 +226,9 @@ export function useScheduleActions({
       regenerate: () => {
         const playersWithSkill = getPlayersWithAvailability().map(p => ({ ...p, skill: computeSkill(p.name, p.level) }));
         const snapshot = regenerationState(result, playersWithSkill, completedGames, [...completedGames, ...liveGames], scores, playedGames, boundarySlot);
-        const newResult = generateSchedule(playersWithSkill, totalSlots, courtsArr, boundarySlot - 1, snapshot, null, { ...getScheduleOptions(playersWithSkill), consumedSlots: courtsArr.flatMap((count, index) => count === 0 ? [index + 1] : []) });
+        const newResult = generateSchedule(playersWithSkill, totalSlots, courtsArr, boundarySlot - 1, snapshot, null,
+          ...diagnosticRun(result.planId, playersWithSkill, courtsArr, boundarySlot - 1, snapshot, null,
+            { ...getScheduleOptions(playersWithSkill), consumedSlots: courtsArr.flatMap((count, index) => count === 0 ? [index + 1] : []) }));
         return newResult ? { newResult: { ...newResult, planId: result.planId, capacityProgressFloorSlot: result.capacityProgressFloorSlot }, nextScores: {} } : null;
       },
     });
@@ -269,7 +273,9 @@ export function useScheduleActions({
       : playedGames;
     const stateSnapshot = regenerationState(baseResult, playersWithSkill, completedGames, actualGames, overrideScores ?? scores, retained, targetFromSlot);
     const courtsArr = remainingPlanCourts(baseResult, playedGames, getCourtsPerSlot(overrideCourtOverrides));
-    const newResult = generateSchedule(playersWithSkill, totalSlots, courtsArr, targetFromSlot - 1, stateSnapshot, forcedFirstSlot, { ...getScheduleOptions(playersWithSkill), consumedSlots: courtsArr.flatMap((count, index) => count === 0 ? [index + 1] : []) });
+    const newResult = generateSchedule(playersWithSkill, totalSlots, courtsArr, targetFromSlot - 1, stateSnapshot, forcedFirstSlot,
+      ...diagnosticRun(baseResult.planId, playersWithSkill, courtsArr, targetFromSlot - 1, stateSnapshot, forcedFirstSlot,
+        { ...getScheduleOptions(playersWithSkill), consumedSlots: courtsArr.flatMap((count, index) => count === 0 ? [index + 1] : []) }));
     if (!newResult) return null;
     const nextScores: ScoresMap = {};
     const sourceScores = overrideScores ?? scores;

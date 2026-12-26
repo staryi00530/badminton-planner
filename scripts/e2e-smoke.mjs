@@ -599,6 +599,18 @@ async function verifyQuarantine(newContext) {
     await page.getByRole('button', { name: 'Live session', exact: true }).click();
     await assertLayout(page, `${stage}/returned`);
     await box.screenshot({ path: join(artifacts, `quarantine-${width}.png`) });
+    const endAll = nav('End all games');
+    await expect(endAll).toBeEnabled();
+    await endAll.scrollIntoViewIfNeeded();
+    assert.ok(await endAll.evaluate(el => el.clientHeight >= 42 && el.scrollWidth <= el.clientWidth));
+    await page.screenshot({ path: join(artifacts, `end-all-${width}.png`) });
+    const active = await stored('live-games');
+    page.once('dialog', dialog => dialog.accept());
+    await endAll.click();
+    await expect.poll(() => stored('live-games')).toEqual([]);
+    await expect.poll(async () => (await stored('played-games')).length).toEqual(active.length);
+    await page.getByTitle('Undo last action').click();
+    await expect.poll(() => stored('live-games')).toEqual(active);
     assert.deepEqual(errors, []);
     await context.close();
     console.log(`PASS: ${stage}; five-level migration, rating edit, quarantine reload/generation/return`);

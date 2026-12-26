@@ -6,7 +6,7 @@ import OrganizerHandoff, { type TransferTarget } from './components/OrganizerHan
 import { buildOrganizerSetup, organizerSetupPatch, type OrganizerSetup } from './utils/organizerTransfer';
 import { createDeviceSessionBackup, persistDeviceSessionCopy, downloadDeviceSessionBackup, hasDeviceSessionBackup } from './utils/deviceSessionBackup';
 import QuarantinePanel from './components/QuarantinePanel';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { sharedContentKey, useSharedSessionSync } from './hooks/useSharedSessionSync';
 import { loadQualityWeights, saveQualityWeights } from './utils/qualityPreferences';
 import { firstQueuedSharedGame, sharedGameId } from './utils/sharedSession';
@@ -29,7 +29,7 @@ import { computeCourtsPerSlot } from './utils/courtsPerSlot';
 import { applyAvailability as applyAvailabilityUtil, hasLeft } from './utils/availability';
 import { formatSlotTime } from './utils/slotTime';
 import { isValidBadmintonScore } from './utils/scoreValidation';
-import { readyLaneCount, exportLiveQueueLogs, startUntimedLiveGames, gameMatches, keepGamesBeforeSlot, liveQueueDebug } from './utils/liveQueue';
+import { setDiagnosticSession, readyLaneCount, exportLiveQueueLogs, startUntimedLiveGames, gameMatches, keepGamesBeforeSlot, liveQueueDebug } from './utils/liveQueue';
 import type { GameRef } from './utils/liveQueue';
 import { useLiveQueue } from './hooks/useLiveQueue';
 import { useScheduleActions, regenerationState, remainingPlanCourts } from './hooks/useScheduleActions';
@@ -200,6 +200,12 @@ function BadmintonPlanner() {
   }, [courtNumbers]);
   const courtNumber = useCallback((index: number) => venueCourts[index] ?? index + 1, [venueCourts]);
   const totalSlots = Math.floor(totalMinutes / gameMinutes);
+  const legacySession = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!result) legacySession.current = undefined;
+    setDiagnosticSession(result ? result.planId ?? (legacySession.current ??= crypto.randomUUID()) : undefined);
+    return () => setDiagnosticSession();
+  }, [result]);
   const minGames = result ? Math.min(...result.gamesPlayed) : 0;
   const maxGames = result ? Math.max(...result.gamesPlayed) : 0;
   const hasAppliedScores = result && Object.values(scores).some(s => s.applied);
@@ -438,6 +444,7 @@ function BadmintonPlanner() {
     courtRestrictions,
     qualityWeights,
     courtNumber,
+    waitingClock, staggerMode,
     eligiblePlayers: getPlayersWithAvailability(),
     playedGames,
     isConfirmed,
@@ -1035,7 +1042,7 @@ function BadmintonPlanner() {
     const finish = latest?.actions?.at(-1);
     if (finish && latest?.receipts?.at(-1) === finish.id) {
       // A blocked shared finish commits before this device opens its prompt.
-      if (!finish.promoted?.length) prepareQueuePromotionForOpenCourt(finish.game.slot,
+      if (!finish.batch && !finish.promoted?.length) prepareQueuePromotionForOpenCourt(finish.game.slot,
         finish.game.displayCourt ?? finish.game.court, readyLaneCount(liveCapacity, liveGames.length + 1));
     } else prepareQueuePromotionForOpenCourt();
   }, [sharedTarget, sharedSync.status, sharedSync.latest, isAdmin, liveGames.length, liveCapacity, queuePromotionPrompt, prepareQueuePromotionForOpenCourt]);
@@ -1054,12 +1061,35 @@ function BadmintonPlanner() {
       ...(displayCourt != null ? { displayCourt } : {}),
     });
   };
+  const endAllGames = () => {
+    if (!result || !isAdmin || !liveGames.length || isGenerating || editingSlot || queuePromotionPrompt || pendingSessionChange) return;
+    if (!window.confirm(`Finish ${liveGames.length === 1 ? 'this live game' : 'all ' + liveGames.length + ' live games'} and save to history? Upcoming games will wait for you to start them.`)) return;
+    const at = Date.now();
+    const log = () => liveQueueDebug('queue:end-all', { at, games: liveGames, reason: 'operator-end-all', promoted: [] });
+    if (sharedTarget) {
+      if (sharedSync.status !== 'saved') return;
+      const payload = buildSharePayload();
+      if (!payload) return;
+      const rendered = { ...payload, ...(!sharedSync.latest?.ids ? { ids: undefined } : {}), ...(!sharedSync.latest?.planId ? { planId: undefined } : {}) };
+      void sharedSync.performAction({ type: 'finish_all', id: crypto.randomUUID(), at,
+        gameIds: liveGames.map(game => sharedGameId(rendered, game.slot, game.court)),
+      }).then(saved => { if (saved) log(); });
+      return;
+    }
+    recordUndo();
+    patchState({ completedGames: [...completedGames, ...liveGames], liveGames: [], queueAdjustment: null,
+      sessionChangeNotice: 'All live games finished. Start the next games when ready.' });
+    log();
+  };
   const startSessionTimers = (target?: GameRef) => {
     const targets = liveGames.filter(game => game.startedAt == null && (!target || (game.slot === target.slot && game.court === target.court)));
     if (!targets.length) return;
     if (!isAdmin || isGenerating || !liveGames.length) return;
     const now = Date.now();
+    const logTimers = () => liveQueueDebug('timer:start', { mode: target ? 'individual' : 'remaining', at: now,
+      games: targets.map(g => ({ slot: g.slot, court: g.court + 1, venueCourt: courtNumber(g.displayCourt ?? g.court), players: g.players })) });
     if (!sharedTarget) {
+      logTimers();
       recordUndo();
       patchState({ liveGames: startUntimedLiveGames(liveGames, now, target) });
       return;
@@ -1070,7 +1100,7 @@ function BadmintonPlanner() {
     const rendered = { ...payload, ...(!sharedSync.latest?.ids ? { ids: undefined } : {}), ...(!sharedSync.latest?.planId ? { planId: undefined } : {}) };
     void sharedSync.performAction({ type: 'start_timers', id: crypto.randomUUID(), at: now,
       gameIds: targets.map(game => sharedGameId(rendered, game.slot, game.court)),
-    });
+    }).then(saved => { if (saved) logTimers(); });
   };
   const resolveSessionPromotion = (choice: 'lookahead' | 'substitute', court: number,
     replacements: Array<{ replacee: string; replacer: string }> = []) => {
@@ -1219,6 +1249,8 @@ function BadmintonPlanner() {
     queueAdjustment={queueAdjustment}
     staggerMode={staggerMode}
     onStartSessionTimers={startSessionTimers}
+    onEndAllGames={endAllGames}
+    endAllDisabled={Boolean(editingSlot || queuePromotionPrompt || pendingSessionChange)}
     onReviewQueuedGame={isAdmin ? court => prepareQueuePromotionForOpenCourt(undefined, court) : undefined}
     sessionTimersDisabled={isGenerating || Boolean(sharedTarget && sharedSync.status !== 'saved')}
     courtRestrictions={courtRestrictions}

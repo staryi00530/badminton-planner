@@ -1,9 +1,9 @@
 import { canReshuffleFromCourt } from '../utils/liveQueueTransition';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { SlotResult } from '../algorithm/types';
 import { C, FONT } from '../constants';
 import { courtNumberField, disabledControl, secondaryButton, settingsBox } from '../theme';
-import { liveQueueDebug, queueStartSlot, readyLaneCount, type GameRef } from '../utils/liveQueue';
+import { liveQueueDebug, lastQueueSequence, recentQueueEvents, queueStartSlot, readyLaneCount, type GameRef } from '../utils/liveQueue';
 import { findCourtRestriction } from '../utils/courtRestrictions';
 import type { CourtRestriction, StaggerMode } from '../types';
 import { LucideIcon } from './PlannerModals';
@@ -23,6 +23,8 @@ interface LiveSessionBoardProps extends ScheduleGridProps {
   qualityWeights?: QualityWeights;
   onQualityWeightsChange?: (weights: QualityWeights) => void;
   playedGames?: PlayedGame[];
+  onEndAllGames?: () => void;
+  endAllDisabled?: boolean;
   onStartSessionTimers?: (target?: GameRef) => void;
   onAddVenueCourt?: (slot: number, number: string) => void;
   onReviewQueuedGame?: (court: number) => void;
@@ -114,6 +116,8 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
       : live.length > 0
         ? 'Games are live. Select Finish game on the court when its game is over.'
         : 'No more games. The session is complete.';
+  type Preview = { slot: number; court: number; players: string[] };
+  const previous = useRef<{ plan?: string; expected?: Preview; completed: Set<string>; live: Set<string>; sequence: number } | null>(null);
   useEffect(() => {
     const describe = (game: { slot: SlotResult; court: number }) => {
       const court = game.slot.courts[game.court];
@@ -123,6 +127,27 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
         players: court ? [...court.teamA, ...court.teamB].map(player => player.name) : [],
       };
     };
+    const prior = previous.current;
+    if (prior && prior.plan === result.planId) {
+      const finished = completedGames.filter(g => !prior.completed.has(key(g.slot, g.court)) && prior.live.has(key(g.slot, g.court)));
+      if (finished.length) {
+        const actual = live.filter(g => !prior.live.has(key(g.slot.slot, g.court)))
+          .map(g => ({ ...describe(g), players: g.ref.players ?? describe(g).players,
+            venueCourt: courtNumber(g.displayCourt), startedAt: g.ref.startedAt }));
+        const expected = prior.expected;
+        const promoted = actual[0];
+        const matched = !!expected && !!promoted && expected.slot === promoted.slot && expected.court === promoted.court
+          && expected.players.every((name, i) => name === promoted.players[i]);
+        const decision = recentQueueEvents().reverse().find(e => e.sequence > prior.sequence &&
+          ['queue:end-all', 'queue:leave-open', 'queue:promote', 'queue:substitution-applied'].includes(e.label));
+        const reason = decision?.details.reason ?? decision?.label ?? (matched ? 'preview-matched'
+          : promoted ? 'different-lineup' : !expected ? 'queue-empty' : live.length >= capacity ? 'capacity-reached' : 'court-open');
+        liveQueueDebug('queue:outcome', { finished: finished.map(g => ({ slot: g.slot, court: g.court + 1 })),
+          expected: expected ?? null, actual, matched, reason, flowId: decision?.details.flowId });
+      }
+    }
+    previous.current = { plan: result.planId, expected: nextGames[0] && describe(nextGames[0]), completed, live: liveKeys,
+      sequence: lastQueueSequence() };
     liveQueueDebug('board:render', {
       fromSlot,
       changeSlot,
@@ -131,6 +156,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
       liveGames: live.map(game => ({
         ...describe(game),
         displayCourt: game.displayCourt + 1,
+        startedAt: game.ref.startedAt ?? null,
         playerSnapshot: game.ref.players ?? null,
       })),
       completedGames: completedGames.map(game => ({ slot: game.slot, court: game.court + 1, players: game.players ?? null })),
@@ -178,6 +204,13 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   return <div ref={props.scheduleRef} role="region" aria-label="Live session board" style={{ minWidth: 0, marginBottom: 24 }}>
     <SessionSummary players={props.players} liveGames={liveGames} completedGames={completedGames} result={result} fromSlot={fromSlot} staggerMode={props.staggerMode ?? 'none'} />
     {props.isAdmin && props.waitingPanel}
+    {props.isAdmin && props.onEndAllGames && live.length > 0 && (
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBlock: 10 }}>
+        <button type="button" onClick={props.onEndAllGames} disabled={props.sessionTimersDisabled || props.endAllDisabled}
+          style={{ ...secondaryButton, minHeight: 44, color: C.pink,
+            ...(props.sessionTimersDisabled || props.endAllDisabled ? disabledControl : {}) }}>End all games</button>
+      </div>
+    )}
     {props.isAdmin && props.onStartSessionTimers && live.some(game => game.ref.startedAt == null) && (
       <section aria-label="Session timers" style={{ marginBottom: 16 }}>
         <p style={{ color: C.textDim, fontSize: 12 }}>During preparation, timers wait. Start each court separately or start all remaining timers when play begins. Timers already running keep their start times.</p>

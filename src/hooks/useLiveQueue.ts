@@ -4,7 +4,8 @@ import { stampNewLiveGames, queueStartSlot, readyLaneCount } from '../utils/live
 import { findCourtRestriction } from '../utils/courtRestrictions';
 import { excludeUnavailableGames } from '../utils/quarantine';
 import { hasLeft } from '../utils/availability';
-import { historyGamesWaited, makePlayedGame, mergePlayedGames, type PlayedGame } from '../utils/playedHistory';
+import { waitingPlayerStatuses, type WaitingClockState } from '../utils/waitingClock';
+import { historyScheduleState, migratePlayedGames, historyGamesWaited, makePlayedGame, mergePlayedGames, type PlayedGame } from '../utils/playedHistory';
 import { useCallback, useMemo } from 'react';
 import type { Court, Player } from '../algorithm/types';
 import type { CourtRestriction, PlannerResult, QueueRuntimeState, RuntimePatch, ScoresMap, WinLossMap } from '../types';
@@ -39,6 +40,8 @@ interface LiveQueueOptions extends QueueRuntimeState {
   qualityWeights?: QualityWeights;
   eligiblePlayers?: Player[];
   playedGames?: PlayedGame[];
+  waitingClock?: WaitingClockState;
+  staggerMode?: import('../types').StaggerMode;
   courtNumber?: (index: number) => number;
   isConfirmed: boolean;
   getCourtsPerSlot: (overrides?: Record<number, number>) => number[];
@@ -153,7 +156,7 @@ export function useLiveQueue({
   courtRestrictions,
   qualityWeights,
   eligiblePlayers = players,
-  playedGames = [],
+  playedGames = [], waitingClock, staggerMode = 'none',
   courtNumber = index => index + 1,
   isConfirmed,
   getCourtsPerSlot,
@@ -679,6 +682,8 @@ export function useLiveQueue({
     const proposal = nextLiveGames.length < targetLiveCount
       ? buildPromotion(nextLiveGames, nextCompletedGames, changedSlot, lane, targetLiveCount, readyLaneCount(liveCapacity, liveGames.length)) : null;
     if (proposal?.pending.prompt.blockedPlayers.length) {
+      liveQueueDebug('queue:blocked', { flowId: proposal.pending.flowId, expected: proposal.pending.prompt.firstGame,
+        blockers: proposal.pending.prompt.blockedReasons, alternative: proposal.pending.prompt.lookaheadGame });
       setQueuePromotionPrompt({ ...proposal.pending, completionPatch });
       return;
     }
@@ -824,6 +829,7 @@ export function useLiveQueue({
   const leavePromotionCourtOpen = () => {
     if (!queuePromotionPrompt) return;
     const pending = queuePromotionPrompt;
+    liveQueueDebug('queue:leave-open', { flowId: pending.flowId, expected: pending.prompt.firstGame, blockers: pending.prompt.blockedReasons });
     applyLiveGamesUpdate(pending.nextLiveGames, pending.changedSlot, pending.nextCompletedGames,
       pending.completionPatch ?? {}, { targetLiveCount: pending.nextLiveGames.length, regenerate: false });
     setQueuePromotionPrompt(null);
@@ -837,6 +843,24 @@ export function useLiveQueue({
     if (boundarySlot > totalSlots) {
       setSessionChangeNotice('No upcoming slot can be changed. Current and completed games are unchanged.');
       return;
+    }
+    if (change.boundaryCourt !== undefined) {
+      const at = Date.now();
+      const history = migratePlayedGames(result, players, completedGames, scores, playedGames);
+      const counts = historyScheduleState(history, players).gamesPlayed;
+      const waited = historyGamesWaited(history, players, liveGames);
+      const rows = waitingPlayerStatuses({ players, result, liveGames, completedGames, staggerMode, suspendedPlayerNames });
+      liveQueueDebug('reshuffle:requested', {
+        at, slot: boundarySlot, court: change.boundaryCourt + 1, attendanceSlot,
+        players: rows.map(({ player, key, status }, i) => {
+          const since = waitingClock?.since[key];
+          return { name: player.name, status, gamesPlayed: counts[i], gamesWaited: waited[player.name] ?? 0,
+            waitMs: status === 'waiting' && since != null ? Math.max(0, at - since) : null,
+            quarantined: !!player.quarantined, left: hasLeft(player, attendanceSlot),
+            suspended: transientSuspendedPlayerNames.includes(player.name),
+            eligibleAtTarget: !unavailableAtSlot(player.name, boundarySlot) && !suspendedPlayerNames.includes(player.name) };
+        }),
+      });
     }
     const patch = reconcileFutureSessionChange({
       result, totalSlots, boundarySlot, boundaryCourt: change.boundaryCourt, players, targetCapacity: change.targetCapacity,
@@ -869,7 +893,7 @@ export function useLiveQueue({
     setQueueAdjustment(null);
     const start = change.boundaryCourt ? `Court ${change.boundaryCourt + 1} in slot ${boundarySlot}` : `slot ${boundarySlot}`;
     setSessionChangeNotice(`${change.description} from ${start}. ${change.targetCapacity} court${change.targetCapacity === 1 ? '' : 's'} planned; ${liveGames.length} currently active. Current and completed games are unchanged.`);
-  }, [completedGames, isConfirmed, liveGames, onConfirmedScheduleChange, patchState, players, regenerate, result, scores, totalSlots, recordUndo]);
+  }, [attendanceSlot, playedGames, waitingClock, staggerMode, suspendedPlayerNames, transientSuspendedPlayerNames, unavailableAtSlot, completedGames, isConfirmed, liveGames, onConfirmedScheduleChange, patchState, players, regenerate, result, scores, totalSlots, recordUndo]);
 
   const requestSessionChange = useCallback((change: NonNullable<typeof pendingSessionChange>) => {
     if (change.boundarySlot > totalSlots) {

@@ -16,6 +16,24 @@ function session(): SharePayload {
 }
 
 describe('shared session transactions', () => {
+  it('ends the exact live set atomically with one timestamp and one undo, rejecting changed courts', () => {
+    const base = session();
+    base.runtime!.live![0]!.startedAt = 100;
+    const gameIds = base.runtime!.live!.map(g => sharedGameId(base, g.slot, g.court));
+    const action = { type: 'finish_all' as const, gameIds, id: 'all', at: 1000 };
+    expect(applySharedAction(base, { ...action, gameIds: [gameIds[0]!, 'changed'] })).toBeNull();
+    const saved = applySharedAction(base, action)!;
+    expect(saved.runtime!.live).toEqual([]);
+    expect(saved.runtime!.completed).toHaveLength(2);
+    expect(saved.history?.map(g => g.completedAt)).toEqual([1000, 1000]);
+    expect(saved.history?.[0]?.durationMs).toBe(900);
+    expect(applySharedAction(saved, action)).toEqual(saved);
+    const undone = applySharedAction(saved, { type: 'undo', id: 'undo-all', target: 'all', at: 2000 })!;
+    expect(undone.runtime!.live).toEqual(base.runtime!.live);
+    expect(undone.history).toHaveLength(0);
+    expect(applySharedAction(undone, action)).toEqual(undone);
+  });
+
   it('keeps an open lane reservation separate from the next preview on finish', () => {
     const base = session();
     base.runtime!.live!.pop();

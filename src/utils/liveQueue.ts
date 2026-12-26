@@ -10,9 +10,25 @@ export interface GameRef {
 }
 
 export const LIVE_QUEUE_LOG_LIMIT = 2000;
-export interface QueueEvent { sequence: number; timestamp: string; label: string; details: Record<string, unknown> }
+let activeSession: string | undefined;
+export function setDiagnosticSession(sessionId?: string) {
+  activeSession = sessionId;
+}
+
+export interface QueueEvent { sessionId?: string; sequence: number; timestamp: string; label: string; details: Record<string, unknown> }
 const liveQueueLogBuffer: QueueEvent[] = [];
 const observers = new Set<(event: QueueEvent) => void>();
+// Session lab becomes available only after generation. Include that run when
+// the organizer first enables saving, without copying logs from another plan.
+export function latestScheduleEvents() {
+  if (!activeSession) return [];
+  const events = liveQueueLogBuffer.filter(event => event.sessionId === activeSession);
+  const run = events.filter(event => event.label === 'scheduler:run').at(-1);
+  return run ? events.filter(event => event.details.runId === run.details.runId &&
+    (event.label === 'scheduler:run' || event.label === 'scheduler:decisions')) : [];
+}
+
+export const lastQueueSequence = () => liveQueueLogSequence;
 export const recentQueueEvents = () => liveQueueLogBuffer.slice();
 export function observeQueueEvents(listener: (event: QueueEvent) => void) {
   observers.add(listener);
@@ -26,7 +42,8 @@ export function liveQueueDebug(label: string, details: Record<string, unknown> =
   let snapshot: Record<string, unknown>;
   try { snapshot = JSON.parse(JSON.stringify(details)) as Record<string, unknown>; }
   catch { snapshot = { diagnosticError: 'Details could not be serialized' }; }
-  const event = { sequence: ++liveQueueLogSequence, timestamp: new Date().toISOString(), label, details: snapshot };
+  const sessionId = [details.sessionId, details.generationId, activeSession].find((id): id is string => typeof id === 'string');
+  const event = { sessionId, sequence: ++liveQueueLogSequence, timestamp: new Date().toISOString(), label, details: snapshot };
   liveQueueLogBuffer.push(event);
   for (const listener of observers) listener(event);
   if (liveQueueLogBuffer.length > LIVE_QUEUE_LOG_LIMIT) { liveQueueLogBuffer.shift(); liveQueueDroppedEntries++; }

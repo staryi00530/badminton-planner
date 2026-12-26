@@ -10,6 +10,7 @@ import { publicPlayedGames } from './playedHistoryCodec';
 
 export type SharedAction =
   | { type: 'finish' | 'start'; id: string; gameId: string; expectedNextGameId?: string | null; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
+  | { type: 'finish_all'; id: string; at: number; gameIds: string[] }
   | { type: 'start_timers'; id: string; at: number; gameIds: string[] }
   | { type: 'undo'; id: string; target: string; at?: number; confirmDependents?: boolean };
 
@@ -121,7 +122,33 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
     const roster = new Set(indices(data, game));
     return others.some(other => indices(data, other).some(i => roster.has(i)));
   };
-  if (action.type === 'undo') {
+  if (action.type === 'finish_all') {
+    if (!live.length || !Number.isSafeInteger(action.at) || action.at < 0 ||
+        !Array.isArray(action.gameIds) || action.gameIds.length !== live.length) return null;
+    const ids = new Set(action.gameIds);
+    const batch = [];
+    for (const game of live) {
+      const gameId = sharedGameId(data, game.slot, game.court);
+      if (!ids.delete(gameId) || completed.some(done => same(done, game))) return null;
+      const record = makePlayedGame(decoded.result, decoded.players, { ...game, id: gameId }, decoded.scores, live, action.at, boundary);
+      if (!record) return null;
+      data.history = mergePlayedGames(data.history, [record]);
+      batch.push({ game, gameId, playedGameId: record.id });
+    }
+    data.actions = [...history, { id: action.id, ...batch[0]!, batch, waitingClockBefore: decoded.waitingClock }].slice(-20);
+    completed = [...completed, ...live];
+    live = [];
+  } else if (action.type === 'undo' && history.find(item => item.id === action.target)?.batch) {
+    const prior = history.find(item => item.id === action.target)!;
+    const batch = prior.batch!;
+    if (!batch.length || live.length || history.at(-1) !== prior || batch.some(({ game, gameId }) =>
+      !completed.some(done => same(done, game)) || !allowedCourt(game) ||
+      sharedGameId(data, game.slot, game.court) !== gameId)) return null;
+    live = batch.map(item => item.game);
+    completed = completed.filter(game => !live.some(active => same(game, active)));
+    data.history = data.history.filter(record => !batch.some(item => item.playedGameId === record.id));
+    data.actions = history.slice(0, -1);
+  } else if (action.type === 'undo') {
     const prior = history.find(item => item.id === action.target);
     if (!prior || sharedGameId(data, prior.game.slot, prior.game.court) !== prior.gameId) return null;
     // A replacement that has already finished (or changed lineup) is a dependency.
@@ -185,7 +212,7 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
       const started = { ...game, ...activation, id: sharedGameId(data, game.slot, game.court), displayCourt: lane, players: indices(data, game).map(i => data.p[i]![0]) };
       live = [...live, started];
       // An explicitly accepted substitution fills the free lane left by this Finish.
-      const priorFinish = [...history].reverse().find(item => (item.game.displayCourt ?? item.game.court) === lane && !(item.promoted?.length) && completed.some(done => same(done, item.game)));
+      const priorFinish = [...history].reverse().find(item => !item.batch && (item.game.displayCourt ?? item.game.court) === lane && !(item.promoted?.length) && completed.some(done => same(done, item.game)));
       if (priorFinish) data.actions = history.map(item => item.id === priorFinish.id ? { ...item, promoted: [started] } : item);
     }
   }

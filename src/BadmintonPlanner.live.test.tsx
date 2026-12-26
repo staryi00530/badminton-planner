@@ -842,6 +842,31 @@ describe('BadmintonPlanner live game flow', () => {
     expect(screen.getByRole('button',{name:'Past games (1)'})).toBeInTheDocument();
   });
 
+  it('confirms ending all courts, keeps the plan and restores the whole batch in one undo', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    try {
+      localStorage.removeItem('bp-result');
+      render(<BadmintonPlanner />);
+      fireEvent.click(screen.getByRole('button', { name: /Generate/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Start session timers' }));
+      const before = localStorage.getItem('bp-live-games');
+      const plan = localStorage.getItem('bp-result');
+      const end = screen.getByRole('button', { name: 'End all games' });
+      fireEvent.click(end);
+      expect(localStorage.getItem('bp-live-games')).toBe(before);
+      fireEvent.click(end);
+      expect(JSON.parse(localStorage.getItem('bp-live-games')!)).toEqual([]);
+      expect(JSON.parse(localStorage.getItem('bp-played-games')!)).toHaveLength(2);
+      expect(localStorage.getItem('bp-result')).toBe(plan);
+      expect(JSON.parse(exportLiveQueueLogs()).logs).toContainEqual(expect.objectContaining({
+        label: 'queue:outcome', details: expect.objectContaining({ reason: 'operator-end-all', actual: [] }),
+      }));
+      fireEvent.click(screen.getByTitle('Undo last action'));
+      expect(localStorage.getItem('bp-live-games')).toBe(before);
+      expect(JSON.parse(localStorage.getItem('bp-played-games')!)).toHaveLength(0);
+    } finally { confirm.mockRestore(); }
+  });
+
   it('starts one preparation clock and leaves it running when the other courts start', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000000);
     try {
@@ -850,6 +875,10 @@ describe('BadmintonPlanner live game flow', () => {
       fireEvent.click(screen.getByRole('button', { name: /Generate/ }));
       fireEvent.click(await screen.findByRole('button', { name: 'Start timer on Court 2' }));
       expect(JSON.parse(localStorage.getItem('bp-live-games')!).map((g: { startedAt?: number }) => g.startedAt)).toEqual([undefined, 1000000]);
+      const events = JSON.parse(exportLiveQueueLogs()).logs;
+      expect(events.at(-1).sessionId).toBe(JSON.parse(localStorage.getItem('bp-result')!).planId);
+      expect(events).toContainEqual(expect.objectContaining({ label: 'timer:start',
+        details: expect.objectContaining({ at: 1000000, mode: 'individual', games: [expect.objectContaining({ court: 2 })] }) }));
       unmount();
       render(<BadmintonPlanner />);
       clock.mockReturnValue(2000000);
