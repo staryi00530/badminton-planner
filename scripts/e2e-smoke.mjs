@@ -93,6 +93,59 @@ async function assertLayout(page, step) {
 
 async function stableCourtText(locator) { return (await locator.textContent()).replace(/Elapsed (?:—|\d+(?::\d{2}){1,2})/g,'Elapsed'); }
 
+async function verifyBlockedQueue(newContext) {
+  for (const width of [390, 1280]) {
+    stage = `blocked queue preview at ${width}px`;
+    const context = await newContext(width);
+    await context.addInitScript(prefix => {
+      // Anonymized court positions from the five-game skip. Only the last
+      // game in slot 7 can start after physical court 3 finishes.
+      const rounds = [[[15,18,20,14],[1,5,19,21],[3,8,10,7]], [[2,9,11,6]], [[14,12,19,3]],
+        [[5,18,1,20]], [[15,7,0,4]], [[9,12,21,6],[4,8,11,0],[10,15,2,7]], [[5,8,1,3],[21,14,12,11],[20,18,2,10]]];
+      const players = Array.from({length:23}, (_,i) => ({id:'q'+i, name:'Player '+i, gender:[1,5,6,9,12,13,16,17,19,21].includes(i)?'F':'M',
+        level:3, availFrom:0, availTo:6, quarantined:[13,16,17,22].includes(i)}));
+      const schedule = rounds.map((games,i) => ({slot:i+1, courts:games.map(([a,b,c,d],j) =>
+        ({court:j+1,teamA:[players[a],players[b]],teamB:[players[c],players[d]]})),
+        sitting:players.filter((p,k)=>!p.quarantined&&!games.flat().includes(k)),playerState:[],repeatedCourts:[]}));
+      const ref = (slot,court,displayCourt) => ({slot,court,displayCourt,players:rounds[slot-1][court].map(i=>players[i].name)});
+      const values = {players,result:{planId:'queue',schedule,gamesPlayed:players.map(()=>0)},numCourts:3,
+        totalMinutes:105,gameMinutes:15,staggerMode:'custom','active-tab':'live','player-level-scale':5,
+        'live-games':[ref(3,0,1),ref(4,0,2),ref(5,0,0)],'completed-games':[ref(1,0,0),ref(1,1,1),ref(1,2,2),ref(2,0,0)]};
+      for(const [k,v] of Object.entries(values)) localStorage.setItem(prefix+'bp-'+k, JSON.stringify(v));
+      if(prefix)localStorage.setItem(prefix+'bp-storage-seeded','1');
+      Object.defineProperty(window,'ADMIN_PIN',{configurable:true,get:()=>null,set:()=>{}});
+    },storagePrefix);
+    const page = await context.newPage();
+    activePage = page;
+    page.setDefaultTimeout(5000);
+    await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+    const read = key => page.evaluate(([prefix,k])=>JSON.parse(localStorage.getItem(prefix+'bp-'+k)),[storagePrefix,key]);
+    const button = name => page.getByRole('button',{name,exact:true});
+    const court = page.getByRole('region',{name:'Court 3',exact:true});
+    await court.getByText('Finish game',{exact:true}).click();
+    const before = await read('result');
+    await expect(page.getByText(/skips 5 blocked games/)).toBeVisible();
+    await expect(button('Reshuffle next games')).toContainText('Recommended');
+    await page.screenshot({path:join(artifacts,`blocked-${width}.png`)});
+    await button('Reshuffle next games').click();
+    await expect(button('Apply and start on Court 3')).toBeVisible();
+    await expect(page.getByText(/Previously ·/)).toHaveCount(3);
+    await expect(page.getByText(/^Still playing ·/)).toHaveText(/^Still playing · Player [0-9]+$/);
+    await page.screenshot({path:join(artifacts,`preview-${width}.png`)});
+    assert.deepEqual(await read('result'),before);
+    const original = await read('live-games');
+    await button('Apply and start on Court 3').click();
+    await expect.poll(async()=> (await read('completed-games')).length).toBe(5);
+    const live = await read('live-games');
+    assert.equal(new Set(live.flatMap(g=>g.players)).size,12);
+    assert.equal(live.find(g=>g.displayCourt===2).slot,6);
+    for(const g of original.filter(g=>g.displayCourt!==2)) assert.deepEqual(live.find(h=>h.displayCourt===g.displayCourt),g);
+    assert.deepEqual((await read('result')).schedule[6].courts,before.schedule[6].courts);
+    await context.close();
+    console.log('PASS: '+stage);
+  }
+}
+
 async function verifyMixedSlotCourtRecovery(newContext) {
   stage='mixed-slot extra court recovery';
   const context=await newContext(1024);
@@ -643,7 +696,8 @@ try {
     await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
     return context;
   }
-  if(process.env.E2E_SCENARIO==='mixed-court-recovery') {
+  if(process.env.E2E_SCENARIO==='blocked') await verifyBlockedQueue(newContext);
+  else if(process.env.E2E_SCENARIO==='mixed-court-recovery') {
     await verifyMixedSlotCourtRecovery(newContext);
   } else {
   const context = await newContext(1280);
@@ -790,6 +844,7 @@ try {
   await verifyHistoryRecovery(newContext);
   await verifyOrganizerHandoff(newContext);
   await verifyPlayerViewer(newContext);
+  await verifyBlockedQueue(newContext);
   await verifyMixedSlotCourtRecovery(newContext);
   assert.equal(timedOut, false, 'E2E deadline exceeded');
   console.log(`E2E smoke passed: ${completed} games, max ${maxLive} live courts; 8 desktop/mobile workflows. Screenshots: ${artifacts}`);

@@ -30,6 +30,7 @@ import { applyAvailability as applyAvailabilityUtil, hasLeft } from './utils/ava
 import { formatSlotTime } from './utils/slotTime';
 import { isValidBadmintonScore } from './utils/scoreValidation';
 import { setDiagnosticSession, readyLaneCount, exportLiveQueueLogs, startUntimedLiveGames, gameMatches, keepGamesBeforeSlot, liveQueueDebug } from './utils/liveQueue';
+import type { QueueChange } from './types';
 import type { GameRef } from './utils/liveQueue';
 import { useLiveQueue } from './hooks/useLiveQueue';
 import { useScheduleActions, regenerationState, remainingPlanCourts } from './hooks/useScheduleActions';
@@ -417,7 +418,7 @@ function BadmintonPlanner() {
     reshuffleFromCourt,
     queueAdjustment,
     queuePromotionPrompt,
-    resolveQueuePromotion,
+    resolveQueuePromotion, previewQueueReshuffle, confirmQueueReshuffle,
     leavePromotionCourtOpen,
     prepareQueuePromotionForOpenCourt,
     cancelQueuePromotion,
@@ -444,7 +445,7 @@ function BadmintonPlanner() {
     courtRestrictions,
     qualityWeights,
     courtNumber,
-    waitingClock, staggerMode,
+    waitingClock, staggerMode, getScheduleOptions,
     eligiblePlayers: getPlayersWithAvailability(),
     playedGames,
     isConfirmed,
@@ -1102,6 +1103,26 @@ function BadmintonPlanner() {
       gameIds: targets.map(game => sharedGameId(rendered, game.slot, game.court)),
     }).then(saved => { if (saved) logTimers(); });
   };
+  const previewRevision = useRef<number | undefined>(undefined);
+  const previewSessionReshuffle = () => {
+    previewRevision.current = sharedSync.latest?.revision ?? 0;
+    return previewQueueReshuffle();
+  };
+  const confirmSessionReshuffle = async (changes: QueueChange[], court: number) => {
+    if (!sharedTarget) { confirmQueueReshuffle(changes, court); return; }
+    const first = changes[0];
+    const latest = sharedSync.latest;
+    if (!latest || !first || !queuePromotionPrompt || !isAdmin) return;
+    const revision = previewRevision.current;
+    if (revision === undefined || revision !== (latest.revision ?? 0)) {
+      patchState({ queuePromotionPrompt: null, sessionChangeNotice: 'The shared queue changed. Review it before reshuffling.' });
+      return;
+    }
+    const saved = await sharedSync.performAction({ type: 'start', id: crypto.randomUUID(), at: Date.now(),
+      gameId: sharedGameId(latest, first.slot, first.court - 1), displayCourt: court - 1, reshuffle: { revision, changes } });
+    if (saved) liveQueueDebug('queue:promote', { flowId: queuePromotionPrompt.flowId, reason: 'operator-reshuffle', changes, promotedPhysicalCourt: court });
+    patchState({ queuePromotionPrompt: null, sessionChangeNotice: saved ? null : 'Reshuffle not confirmed. Check shared session status before retrying.' });
+  };
   const resolveSessionPromotion = (choice: 'lookahead' | 'substitute', court: number,
     replacements: Array<{ replacee: string; replacer: string }> = []) => {
     if (!sharedTarget) { resolveQueuePromotion(choice, replacements, court); return; }
@@ -1267,7 +1288,9 @@ function BadmintonPlanner() {
         {showSavePlan && <SavePlanModal needsPin={Boolean(window.ADMIN_PIN && !isAdmin)} pinInput={pinInput} pinError={pinError} setPinInput={value => patchState({ pinInput: value, pinError: false })} submitPin={submitPin} saveTag={saveTag} setSaveTag={value => patchState({ saveTag: value })} savePlan={savePlan} canUpdate={loadedPlanId != null && savedPlans.some(p => p.id === loadedPlanId)} savedPlans={savedPlans} isSharedSession={isSharedSession} close={() => patchState({ showSavePlan: false, pinInput: '', pinError: false })} />}
         {showShareModal && <ShareLinkModal copiedShareUrl={copiedShareUrl} sharedUrl={sharedUrl} shareIsUpdate={shareIsUpdate} hasExisting={isFirebaseConfigured() ? !!shareId : !!(shareId && shareToken)} copyShareUrl={copyShareUrl} copyOrganizerUrl={url => copyText(url)} publicationStatus={sharedSync.status === 'loading' ? 'connecting' : sharedSync.status === 'saving' ? 'pending' : sharedSync.status === 'saved' ? sharedSync.hasPendingChanges ? 'pending' : 'live' : 'paused'} newShareLink={() => shareLink(true)} close={() => patchState({ showShareModal: false })} />}
         {showImport && <ImportModal importText={importText} importError={importError} setImportText={value => patchState({ importText: value, importError: '' })} importSchedule={importSchedule} close={() => patchState({ showImport: false, importText: '', importError: '' })} />}
-        {queuePromotionPrompt && <QueuePromotionModal key={queuePromotionPrompt.flowId} prompt={queuePromotionPrompt.prompt} courtNumber={courtNumber} onUseLookahead={court => resolveSessionPromotion('lookahead', court)} onSubstitute={(replacements, court) => resolveSessionPromotion('substitute', court, replacements)} onCancel={cancelQueuePromotion} onLeaveOpen={sharedTarget ? cancelQueuePromotion : leavePromotionCourtOpen} />}
+        {queuePromotionPrompt && <QueuePromotionModal key={queuePromotionPrompt.flowId} prompt={queuePromotionPrompt.prompt} courtNumber={courtNumber}
+          onPreview={!sharedTarget || isAdmin ? previewSessionReshuffle : undefined} onConfirmPreview={confirmSessionReshuffle}
+          onUseLookahead={court => resolveSessionPromotion('lookahead', court)} onSubstitute={(replacements, court) => resolveSessionPromotion('substitute', court, replacements)} onCancel={cancelQueuePromotion} onLeaveOpen={sharedTarget ? cancelQueuePromotion : leavePromotionCourtOpen} />}
         {pendingSharedUndo && <div role="alertdialog" aria-label="Undo Finish" style={{ position: 'fixed', inset: 0, zIndex: 100, background: '#000b', display: 'grid', placeItems: 'center' }}><div style={{ background: C.card, padding: 24, borderRadius: 12, maxWidth: 420 }}>
           <h2>Undo Finish?</h2><p>This also stops the replacement game that was started. Confirm only if that replacement game has not actually begun play. If it has already finished or changed, undo will be blocked.</p>
           <button onClick={() => { void sharedSync.performAction({ type: 'undo', at: Date.now(), id: crypto.randomUUID(), target: pendingSharedUndo, confirmDependents: true }); setPendingSharedUndo(null); }} style={{ minHeight: 48 }}>Undo Finish and stop replacement</button>

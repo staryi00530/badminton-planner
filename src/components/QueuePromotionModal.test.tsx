@@ -41,6 +41,19 @@ describe('QueuePromotionModal', () => {
     expect(onSubstitute).toHaveBeenCalledWith([{ replacee: 'E', replacer: 'Sam' }], 3);
   });
 
+  it('keeps the manual choices available if no reshuffle is playable', async () => {
+    const user = userEvent.setup();
+    const apply = vi.fn();
+    render(<QueuePromotionModal prompt={{ ...prompt, skipped: 1 }} onPreview={() => []} onConfirmPreview={apply}
+      onUseLookahead={vi.fn()} onSubstitute={vi.fn()} onCancel={vi.fn()} onLeaveOpen={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Reshuffle next games' });
+    expect(button).not.toHaveTextContent('Recommended');
+    await user.click(button);
+    expect(screen.getByRole('status')).toHaveTextContent('No playable reshuffle');
+    expect(screen.getByText('Leave court open')).toBeEnabled();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it('only offers substitution when there is no playable one-game lookahead', () => {
     render(<QueuePromotionModal prompt={{ ...prompt, lookaheadGame: null }} onUseLookahead={vi.fn()} onSubstitute={vi.fn()} onCancel={vi.fn()} />);
 

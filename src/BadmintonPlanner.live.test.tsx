@@ -244,6 +244,37 @@ describe('BadmintonPlanner live game flow', () => {
       expect(screen.queryByText('● LIVE')).not.toBeInTheDocument();
     });
 
+    it('previews a blocked queue without mutation and applies exactly the preview with one undo', async () => {
+      const user = userEvent.setup();
+      render(<BadmintonPlanner />);
+      await startNextVisibleGame(user);
+      await startNextVisibleGame(user);
+      const before = stored('bp-result');
+      const live = stored('bp-live-games');
+      await user.click(within(sectionFor('Current game')).getAllByText('Finish game')[0]!);
+      const reshuffle = () => screen.getByRole('button', { name: 'Reshuffle next games' });
+      expect(reshuffle()).toHaveTextContent('Recommended');
+      await user.click(reshuffle());
+      await user.click(screen.getByText('Back to options'));
+      expect(stored('bp-result')).toEqual(before);
+      expect(stored('bp-live-games')).toEqual(live);
+      await user.click(reshuffle());
+      const changes = JSON.parse(exportLiveQueueLogs()).logs.findLast((e: { label: string }) => e.label === 'queue:reshuffle-preview').details.changes;
+      expect(changes).toHaveLength(2);
+      expect(new Set(changes.flatMap((g: { players: string[] }) => g.players)).size).toBe(8);
+      expect(changes[0].busy).toEqual([]);
+      await user.click(screen.getByText('Apply and start on Court 1'));
+      const updated = stored('bp-result');
+      expect(updated.schedule[2].courts).toEqual(before.schedule[2].courts);
+      expect(updated.schedule[0].courts).toEqual(before.schedule[0].courts);
+      expect(stored('bp-live-games')).toEqual(expect.arrayContaining([live[1], expect.objectContaining({ players: changes[0].players, displayCourt: 0 })]));
+      expect(stored('bp-completed-games')).toHaveLength(1);
+      await user.click(undo());
+      expect(stored('bp-result')).toEqual(before);
+      expect(stored('bp-live-games')).toEqual(live);
+      expect(reshuffle()).toBeEnabled();
+    });
+
     it.each(['Substitute unavailable players', 'Use next playable game'])('undoes %s and restores the pending decision without creating another undo', async choice => {
       const user = userEvent.setup();
       if (choice === 'Use next playable game') {

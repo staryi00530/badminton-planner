@@ -1,3 +1,6 @@
+import { applyReshuffle, previewReshuffle } from '../utils/queueReshuffle';
+import type { ScheduleOptions } from '../algorithm/scheduler';
+import type { QueueChange } from '../types';
 import { recomputeStats } from '../algorithm/scheduler';
 import { scoreGameQuality, type QualityWeights } from '../utils/gameQuality';
 import { stampNewLiveGames, queueStartSlot, readyLaneCount } from '../utils/liveQueue';
@@ -38,6 +41,7 @@ interface LiveQueueOptions extends QueueRuntimeState {
   courtOverrides: Record<number, number>;
   courtRestrictions?: CourtRestriction[];
   qualityWeights?: QualityWeights;
+  getScheduleOptions?: (players: Player[]) => ScheduleOptions;
   eligiblePlayers?: Player[];
   playedGames?: PlayedGame[];
   waitingClock?: WaitingClockState;
@@ -154,7 +158,7 @@ export function useLiveQueue({
   scores,
   courtOverrides,
   courtRestrictions,
-  qualityWeights,
+  qualityWeights, getScheduleOptions,
   eligiblePlayers = players,
   playedGames = [], waitingClock, staggerMode = 'none',
   courtNumber = index => index + 1,
@@ -671,6 +675,7 @@ export function useLiveQueue({
       pending: {
         flowId: nextQueueFlowId(),
         prompt: { completedCourt: proposedCourt, firstGame, blockedPlayers: decision.firstBlockedPlayers, blockedReasons,
+          skipped: decision.skipped, upcoming: describeGames(decision.upcoming ?? [], result), reservedNames: decision.reservedNames,
           lookaheadGame, replacements, replacementOptions, openCourts },
         nextLiveGames, nextCompletedGames, lookaheadGame: decision.lookahead, changedSlot, targetLiveCount,
       } satisfies NonNullable<QueueRuntimeState['queuePromotionPrompt']>,
@@ -762,6 +767,56 @@ export function useLiveQueue({
     if (!proposal?.pending.prompt.blockedPlayers.length) return null;
     setQueuePromotionPrompt(proposal.pending);
     return proposal.pending;
+  };
+
+  const previewQueueReshuffle = () => {
+    if (!queuePromotionPrompt || !result) return [];
+    const { nextLiveGames: live, nextCompletedGames: done, prompt, flowId } = queuePromotionPrompt;
+    const records = done.flatMap(ref => {
+      const game = makePlayedGame(result, eligiblePlayers, ref, scores, liveGames, Date.now(), attendanceSlot);
+      return game ? [game] : [];
+    });
+    const changes = previewReshuffle({
+      result, players, history: mergePlayedGames(playedGames, records), upcoming: prompt.upcoming ?? [],
+      reservedNames: prompt.reservedNames ?? [], busy: livePlayerNamesFor(live, result),
+      unavailable: (name, slot) => unavailableAtSlot(name, slot) || suspendedPlayerNames.includes(name),
+      waited: waitsFor(done, live), options: getScheduleOptions?.(players) ?? { qualityWeights,
+        courtRestrictions: courtRestrictions?.flatMap(pair => {
+          const indices = pair.map(name => players.findIndex(p => p.name === name));
+          return indices.includes(-1) ? [] : [indices as [number, number]];
+        }) },
+    });
+    liveQueueDebug('queue:reshuffle-preview', { flowId, skipped: prompt.skipped, changes });
+    return changes;
+  };
+
+  const confirmQueueReshuffle = (changes: QueueChange[], court: number) => {
+    if (!queuePromotionPrompt || !result || !changes.length) return;
+    const { prompt, nextLiveGames: live, nextCompletedGames: done, completionPatch, changedSlot, flowId } = queuePromotionPrompt;
+    const busy = livePlayerNamesFor(live, result);
+    const valid = prompt.openCourts?.includes(court) && changes.length <= 3 &&
+      new Set(changes.flatMap(g => g.players)).size === 4 * changes.length && changes.every((g, i) => {
+        const expected = prompt.upcoming?.[i];
+        const original = result.schedule.find(s => s.slot === g.slot)?.courts[g.court - 1];
+        return expected?.slot === g.slot && expected.court === g.court && original &&
+          !hasGame([...live, ...done], g.slot, g.court - 1) &&
+          [...original.teamA, ...original.teamB].every((p, j) => p.name === g.before[j]) &&
+          g.players.length === 4 && !findCourtRestriction(g.players, courtRestrictions) &&
+          g.players.every(name => !unavailableAtSlot(name, g.slot) && !suspendedPlayerNames.includes(name) &&
+            !prompt.reservedNames?.includes(name) && (i > 0 || !busy.has(name)));
+      });
+    if (!valid) {
+      setQueuePromotionPrompt(null);
+      setSessionChangeNotice('The queue changed. Review the current games before reshuffling.');
+      return;
+    }
+    const updated = applyReshuffle(result, players, completionPatch?.scores ?? scores, changes);
+    const first = changes[0]!;
+    liveQueueDebug('queue:promote', { flowId, reason: 'operator-reshuffle', changes, promotedPhysicalCourt: court });
+    applyLiveGamesUpdate([...live, { slot: first.slot, court: first.court - 1, displayCourt: court - 1, players: first.players }],
+      changedSlot, done, { ...completionPatch, scores: updated.scores },
+      { targetLiveCount: live.length + 1, overrideResult: updated.result, regenerate: false });
+    setQueuePromotionPrompt(null);
   };
 
   const resolveQueuePromotion = (choice: 'lookahead' | 'substitute',
@@ -1007,7 +1062,7 @@ export function useLiveQueue({
     firstIncomplete,
     queueAdjustment,
     queuePromotionPrompt,
-    resolveQueuePromotion,
+    resolveQueuePromotion, previewQueueReshuffle, confirmQueueReshuffle,
     leavePromotionCourtOpen,
     prepareQueuePromotionForOpenCourt,
     cancelQueuePromotion,

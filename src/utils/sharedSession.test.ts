@@ -16,6 +16,26 @@ function session(): SharePayload {
 }
 
 describe('shared session transactions', () => {
+  it('applies a reshuffle and starts its first court atomically, rejecting stale or unavailable lineups', () => {
+    const base = session();
+    base.runtime = { live: [{ slot: 1, court: 1, displayCourt: 1 }], completed: [{ slot: 1, court: 0 }] };
+    const changes = [
+      { slot: 2, court: 1, before: ['P8','P9','P10','P11'], players: ['P2','P3','P10','P11'], busy: [] },
+      { slot: 2, court: 2, before: ['P0','P1','P4','P5'], players: ['P8','P9','P0','P1'], busy: [] },
+    ];
+    const action = { type: 'start' as const, id: 'new', gameId: sharedGameId(base, 2, 0), at: 500, displayCourt: 0,
+      reshuffle: { revision: 0, changes } };
+    expect(applySharedAction({ ...base, revision: 1 }, action)).toBeNull();
+    expect(applySharedAction({ ...base, q: [9] }, action)).toBeNull();
+    expect(applySharedAction({ ...base, courtRestrictions: [['P8', 'P9']] }, action)).toBeNull();
+    const updated = applySharedAction(base, action)!;
+    expect(updated.runtime?.live?.[1]?.players).toEqual(changes[0]!.players);
+    expect(updated.slots[1]?.c[1]).toEqual([[8,9],[0,1]]);
+    expect(updated.slots[1]?.sit).toEqual([6,7,4,5]);
+    expect(updated.slots[0]).toEqual(base.slots[0]);
+    expect(applySharedAction(updated, action)).toEqual(updated);
+  });
+
   it('ends the exact live set atomically with one timestamp and one undo, rejecting changed courts', () => {
     const base = session();
     base.runtime!.live![0]!.startedAt = 100;

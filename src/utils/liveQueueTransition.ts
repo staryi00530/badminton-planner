@@ -167,6 +167,9 @@ export interface QueuePromotionDecision {
   first: GameRef | null;
   firstBlockedPlayers: string[];
   lookahead: GameRef | null;
+  skipped?: number;
+  upcoming?: GameRef[];
+  reservedNames?: string[];
   mode: 'promote-first' | 'choose' | 'substitute-first';
 }
 
@@ -204,20 +207,20 @@ function playableCandidate(
 }
 
 /**
- * Inspect only the first queued game and one immediate lookahead. This keeps a
- * blocked queue from silently cascading through an arbitrary number of games.
+ * Only the head can start automatically. The board may offer a later game
+ * or a short reshuffle, both requiring an explicit organizer decision.
  */
 export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 'capacity'> & { reservedCount?: number }): QueuePromotionDecision {
   const completedKeys = new Set(input.completedGames.map(gameKey));
   const liveKeys = new Set(input.liveGames.map(gameKey));
   const liveNames = new Set(input.liveGames.flatMap(game => courtPlayers(input.schedule, game)));
   const suspendedNames = new Set(input.suspendedPlayerNames);
-  const candidates = input.schedule
+  const pending = input.schedule
     .flatMap(slot => slot.courts.map((_, court) => ({ slot: slot.slot, court })))
     .filter(game => game.slot >= (input.previewFromSlot ?? input.changedSlot + 1)
       && !completedKeys.has(gameKey(game)) && !liveKeys.has(gameKey(game))
-      && (input.previewFromSlot !== undefined || !findCourtRestriction(courtPlayers(input.schedule, game), input.courtRestrictions)))
-    .slice(input.reservedCount ?? 0);
+      && (input.previewFromSlot !== undefined || !findCourtRestriction(courtPlayers(input.schedule, game), input.courtRestrictions)));
+  const candidates = pending.slice(input.reservedCount ?? 0);
   const blocked = (game: GameRef) => {
     const names = courtPlayers(input.schedule, game);
     return [...new Set([
@@ -239,6 +242,9 @@ export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 
     first,
     firstBlockedPlayers,
     lookahead,
+    skipped: lookahead ? candidates.indexOf(lookahead) : candidates.length,
+    upcoming: candidates.slice(0, 3),
+    reservedNames: pending.slice(0, input.reservedCount ?? 0).flatMap(game => courtPlayers(input.schedule, game)),
     mode: lookahead ? 'choose' : 'substitute-first',
   };
 }

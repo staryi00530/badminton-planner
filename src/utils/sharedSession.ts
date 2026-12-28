@@ -1,6 +1,6 @@
 import { hasLeft } from './availability';
 import { reconcileWaitingClock, waitingPlayerStatuses, validWaitingClock } from './waitingClock';
-import type { SharePayload } from '../types';
+import type { QueueChange, SharePayload } from '../types';
 import { findCourtRestriction } from './courtRestrictions';
 import { queueStartSlot, readyLaneCount, type GameRef } from './liveQueue';
 import { computeCourtsPerSlot } from './courtsPerSlot';
@@ -9,7 +9,7 @@ import { makePlayedGame, mergePlayedGames } from './playedHistory';
 import { publicPlayedGames } from './playedHistoryCodec';
 
 export type SharedAction =
-  | { type: 'finish' | 'start'; id: string; gameId: string; expectedNextGameId?: string | null; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
+  | { type: 'finish' | 'start'; id: string; gameId: string; reshuffle?: { revision: number; changes: QueueChange[] }; expectedNextGameId?: string | null; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
   | { type: 'finish_all'; id: string; at: number; gameIds: string[] }
   | { type: 'start_timers'; id: string; at: number; gameIds: string[] }
   | { type: 'undo'; id: string; target: string; at?: number; confirmDependents?: boolean };
@@ -192,6 +192,42 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
     } else {
       if (live.some(item => same(item, game))) return acknowledgeDuplicate();
       if (completed.some(item => same(item, game))) return null;
+      if (action.reshuffle) {
+        // Compare and start in a single transaction. Never overwrite a newer
+        // lineup, even if another organizer changed only a later game.
+        const { revision, changes } = action.reshuffle;
+        if (revision !== (current.revision ?? 0) || action.replacements?.length ||
+            !changes.length || changes.length > 3 || changes[0]!.slot !== game.slot || changes[0]!.court !== game.court + 1) return null;
+        const pending = data.slots.flatMap(slot => (slot.c ?? []).map((_, court) => ({ slot: slot.s, court })))
+          .filter(ref => ![...live, ...completed].some(other => same(ref, other)));
+        const start = pending.findIndex(ref => same(ref, game));
+        const usedPlayers = new Set<number>();
+        const touched = new Set<number>();
+        for (const [i, change] of changes.entries()) {
+          const ref = pending[start + i];
+          if (!ref || ref.slot !== change.slot || ref.court !== change.court - 1 ||
+              change.players.length !== 4 || change.before.length !== 4 ||
+              indices(data, ref).some((id, j) => data.p[id]?.[0] !== change.before[j])) return null;
+          const slot = data.slots.find(s => s.s === ref.slot)!;
+          const ids = change.players.map(name => data.p.findIndex(p => p[0] === name));
+          for (const id of ids) {
+            if (id < 0 || usedPlayers.has(id)) return null;
+            usedPlayers.add(id);
+          }
+          if (!change.players.every((name, j) => change.before[j] === name)) {
+            slot.sit = [...new Set([...(slot.sit ?? []), ...indices(data, ref)])];
+            slot.c[ref.court] = [ids.slice(0, 2), ids.slice(2)];
+            if (data.scores) delete data.scores[`s${ref.slot}c${ref.court}`];
+          }
+          if (!available(ref)) return null;
+          touched.add(ref.slot);
+        }
+        for (const slot of data.slots.filter(s => touched.has(s.s))) {
+          const names = slot.c.flat(2);
+          if (new Set(names).size !== names.length) return null;
+          slot.sit = (slot.sit ?? []).filter(id => !names.includes(id));
+        }
+      }
       if (action.replacements?.length) {
         const court = data.slots.find(slot => slot.s === game.slot)!.c[game.court]!;
         const original = new Set(court.flat());

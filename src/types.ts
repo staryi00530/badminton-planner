@@ -62,6 +62,9 @@ export interface QueueAdjustmentNotice {
   replacements: Array<{ replacee: string; replacer: string; court: number; gamesWaited?: number }>;
 }
 
+export interface QueueLineup { slot: number; court: number; players: string[] }
+export interface QueueChange extends QueueLineup { before: string[]; busy: string[] }
+
 export interface QueueRuntimeState {
   sessionChangeNotice: string | null;
   pendingSessionChange: {
@@ -78,6 +81,9 @@ export interface QueueRuntimeState {
     flowId?: string;
     prompt: {
       completedCourt: number;
+      skipped?: number;
+      upcoming?: QueueLineup[];
+      reservedNames?: string[];
       firstGame: { slot: number; court: number; players: string[] };
       blockedPlayers: string[];
       blockedReasons?: Record<string, string>;
