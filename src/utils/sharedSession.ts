@@ -9,7 +9,7 @@ import { makePlayedGame, mergePlayedGames } from './playedHistory';
 import { publicPlayedGames } from './playedHistoryCodec';
 
 export type SharedAction =
-  | { type: 'finish' | 'start'; id: string; gameId: string; reshuffle?: { revision: number; changes: QueueChange[] }; expectedNextGameId?: string | null; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
+  | { type: 'finish' | 'start'; id: string; gameId: string; reshuffle?: { revision: number; changes: QueueChange[] }; concurrentFinish?: { revision: number; following: string | null }; expectedNextGameId?: string | null; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
   | { type: 'finish_all'; id: string; at: number; gameIds: string[] }
   | { type: 'start_timers'; id: string; at: number; gameIds: string[] }
   | { type: 'undo'; id: string; target: string; at?: number; confirmDependents?: boolean };
@@ -33,12 +33,24 @@ function sharedCapacity(data: SharePayload, live: GameRef[], completed: GameRef[
   return { boundary, capacity };
 }
 
-export function firstQueuedSharedGame(data: SharePayload, live: GameRef[], completed: GameRef[]) {
+function queuedGames(data: SharePayload, live: GameRef[], completed: GameRef[]) {
   const latest = Math.max(0, ...live.map(game => game.slot), ...completed.map(game => game.slot));
   const boundary = Math.max(1, latest + 1, data.cfg?.capacityProgressFloorSlot ?? 1);
   const firstVisible = queueStartSlot(boundary, live, completed, data.cfg?.capacityProgressFloorSlot);
   return data.slots.flatMap(slot => (slot.c ?? []).map((_, court) => ({ slot: slot.s, court })))
-    .filter(game => game.slot >= firstVisible && !completed.some(item => same(item, game)) && !live.some(item => same(item, game)))[readyLaneCount(sharedCapacity(data, live, completed).capacity, live.length)];
+    .filter(game => game.slot >= firstVisible && !completed.some(item => same(item, game)) && !live.some(item => same(item, game))).slice(readyLaneCount(sharedCapacity(data, live, completed).capacity, live.length));
+}
+
+export function firstQueuedSharedGame(data: SharePayload, live: GameRef[], completed: GameRef[]) {
+  return queuedGames(data, live, completed)[0];
+}
+
+export function finishExpectation(data: SharePayload, live: GameRef[], completed: GameRef[], revision?: number) {
+  const [head, following] = queuedGames(data, live, completed);
+  return {
+    expectedNextGameId: head ? sharedGameId(data, head.slot, head.court) : null,
+    ...(revision !== undefined && head ? { concurrentFinish: { revision, following: following ? sharedGameId(data, following.slot, following.court) : null } } : {}),
+  };
 }
 
 export function commitSharedSnapshot(current: SharePayload | null, expectedRevision: number, next: SharePayload): SharePayload | null {
@@ -176,7 +188,14 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
       if (!active) return null;
       const head = firstQueuedSharedGame(data, live, completed);
       const nextId = head ? sharedGameId(data, head.slot, head.court) : null;
-      if (action.expectedNextGameId !== undefined && action.expectedNextGameId !== nextId) return null;
+      if (action.expectedNextGameId !== undefined && action.expectedNextGameId !== nextId) {
+        // Only follow one intervening Finish that consumed exactly the rendered head.
+        const prior = current.actions?.at(-1);
+        const seen = action.concurrentFinish;
+        if (!seen || current.revision !== seen.revision + 1 || seen.following !== nextId ||
+            !prior || prior.batch || prior.id !== current.receipts?.at(-1) ||
+            !action.expectedNextGameId || prior.promoted?.[0]?.id !== action.expectedNextGameId) return null;
+      }
       const played = makePlayedGame(decoded.result, decoded.players, { ...active, id: action.gameId }, decoded.scores, live, action.at ?? 0, boundary);
       if (!played) return null;
       data.history = mergePlayedGames(data.history, [played]);

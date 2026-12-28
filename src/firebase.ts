@@ -1,3 +1,4 @@
+import type { Room } from './utils/coRoom';
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaV3Provider, getToken, type AppCheck } from 'firebase/app-check';
 import { cloudOperation } from './utils/cloudDiagnostics';
@@ -166,4 +167,19 @@ export async function fetchShare(shareId: string): Promise<FetchShareResult> {
     }
     return { status: 'ok', data };
   });
+}
+
+// Separate unlisted room so organizer presence never triggers a board revision.
+export function watchRoom(id:string, receive:(room: Room|null)=>void, fail:()=>void){
+  return subscribeShare(id, data=>receive(data as unknown as Room|null), fail);
+}
+
+export async function transactRoom(id:string, session:string, change:(room:Room)=>Room|undefined){
+  const database = await requireDatabase();
+  const result = await runTransaction(ref(database, 'shares/'+id), current => {
+    if (!current) return null;
+    if (current.session !== session || !current.settings) return undefined;
+    return change(current);
+  }, { applyLocally:false });
+  return result.committed && !!result.snapshot.val();
 }

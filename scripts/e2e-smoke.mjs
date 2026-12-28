@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {verifyCo} from './co-organizers.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -211,6 +212,7 @@ async function verifyPlayerViewer(newContext) {
     export const isFirebaseConfigured=()=>true;
     export const loadWinLoss=()=>write('loadWinLoss');export const saveWinLoss=()=>write('saveWinLoss');
     export const createShare=()=>write('createShare');export const updateShare=()=>write('updateShare');
+    export const watchRoom=()=>write('watchRoom'),transactRoom=()=>write('transactRoom');
     export const commitShare=()=>write('commitShare');export const performShareAction=()=>write('performShareAction');
     export const fetchShare=()=>write('fetchShare');
     export const subscribeShare=(id,onData,onError)=>{let stopped=false;window.__playerPush=data=>{if(!stopped)onData(data)};window.__playerError=onError;fetch('/__player_fixture').then(r=>r.json()).then(data=>{if(!stopped)onData(data)});return()=>{stopped=true}};
@@ -286,6 +288,8 @@ async function verifyOrganizerHandoff(newContext) {
     export const createShare=async data=>(await(await fetch('/__organizer_test',{method:'POST',body:JSON.stringify(data)})).json()).id;
     export const fetchShare=async id=>await(await fetch('/__organizer_test?id='+encodeURIComponent(id))).json();
     export const subscribeShare=()=>{throw new Error('Unexpected live subscription during handoff')};
+    export const watchRoom=()=>{throw new Error('Unexpected co-organizer subscription during handoff')};
+    export const transactRoom=()=>{throw new Error('Unexpected co-organizer update during handoff')};
     export const subscribeShareConnection=()=>()=>{};
     export const commitShare=()=>{throw new Error('Unexpected live commit during handoff')};
     export const performShareAction=()=>{throw new Error('Unexpected remote action during handoff')};
@@ -696,7 +700,8 @@ try {
     await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
     return context;
   }
-  if(process.env.E2E_SCENARIO==='blocked') await verifyBlockedQueue(newContext);
+  if(process.env.E2E_SCENARIO==='co') await verifyCo(newContext,baseUrl);
+  else if(process.env.E2E_SCENARIO==='blocked') await verifyBlockedQueue(newContext);
   else if(process.env.E2E_SCENARIO==='mixed-court-recovery') {
     await verifyMixedSlotCourtRecovery(newContext);
   } else {
@@ -839,6 +844,7 @@ try {
   assert.deepEqual(errors, [], 'uncaught app errors during multi-court flow');
   await context.close();
   // Session-mode workflows are exercised below at desktop and mobile widths.
+  await verifyCo(newContext,baseUrl);
   await verifySessionWorkflows(newContext);
   await verifyQuarantine(newContext);
   await verifyHistoryRecovery(newContext);

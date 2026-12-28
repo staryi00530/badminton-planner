@@ -27,12 +27,13 @@ export function sharedContentKey(payload: SharePayload | null): string {
   return JSON.stringify(ordered({ ...content, q: content.q ?? [], guests: content.guests ?? [], courtRestrictions: content.courtRestrictions ?? [], scores: content.scores ?? {}, runtime: { live: content.runtime?.live ?? [], completed: content.runtime?.completed ?? [], suspended: content.runtime?.suspended ?? [] } }));
 }
 
-export function useSharedSessionSync({ shareId, payload, isAdmin, planEditing = false, applyRemote, transport = firebaseTransport, recoveryStorage = window.sessionStorage }: {
+export function useSharedSessionSync({ shareId, payload, isAdmin, planEditing = false, onCommit, applyRemote, transport = firebaseTransport, recoveryStorage = window.sessionStorage }: {
   shareId: string | null;
   payload: SharePayload | null;
   isAdmin: boolean;
   /** Hold cloud writes and incoming replacement while a new plan is being generated. */
   planEditing?: boolean;
+  onCommit?: () => void;
   /** Apply to React and return the canonical payload produced by that reconstructed state. */
   applyRemote: (data: SharePayload) => SharePayload;
   transport?: SharedTransport;
@@ -44,6 +45,8 @@ export function useSharedSessionSync({ shareId, payload, isAdmin, planEditing = 
   const [reconnect, setReconnect] = useState(0);
   const latest = useRef({ payload, isAdmin, planEditing, applyRemote });
   latest.current = { payload, isAdmin, planEditing, applyRemote };
+  const committed = useRef(onCommit);
+  committed.current = onCommit;
   const activeShare = useRef(shareId);
   activeShare.current = shareId;
   const base = useRef<SharePayload | null>(null);
@@ -86,6 +89,9 @@ export function useSharedSessionSync({ shareId, payload, isAdmin, planEditing = 
   }, [journalKey, recoveryStorage]);
   const apply = useCallback((data: SharePayload) => {
     const canonical = latest.current.applyRemote(data);
+    // A second action may arrive before React renders the remote update.
+    // Treat this payload as synchronized immediately to avoid autosaving the old board.
+    latest.current = { ...latest.current, payload: canonical };
     base.current = { ...canonical, revision: data.revision ?? 0, actions: data.actions ?? [] };
     canonicalKey.current = sharedContentKey(canonical);
     remote.current = data;
@@ -118,6 +124,7 @@ export function useSharedSessionSync({ shareId, payload, isAdmin, planEditing = 
     const receive = (data: SharePayload | null) => {
       if (stopped || epoch.current !== currentEpoch) return;
       if (!data) { blocked.current = true; setStatus('not_found'); return; }
+      if ((data.revision ?? 0) < (remote.current?.revision ?? 0)) return;
       remote.current = data;
       if (!ready.current) return;
       if ((data.revision ?? 0) <= (base.current?.revision ?? 0)) return;
@@ -195,6 +202,7 @@ export function useSharedSessionSync({ shareId, payload, isAdmin, planEditing = 
         if (!latest.current.planEditing && sharedContentKey(latest.current.payload) === sentKey) apply(remote.current!);
         else { blocked.current = true; setStatus('conflict'); return false; }
       } else remote.current = saved;
+      committed.current?.();
       setStatus('saved'); cloudDiagnostic('share.autosave', 'ok'); return true;
     } catch (error) {
       if (epoch.current !== startedEpoch) return false;

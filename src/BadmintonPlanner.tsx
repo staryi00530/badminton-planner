@@ -9,7 +9,8 @@ import QuarantinePanel from './components/QuarantinePanel';
 import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { sharedContentKey, useSharedSessionSync } from './hooks/useSharedSessionSync';
 import { loadQualityWeights, saveQualityWeights } from './utils/qualityPreferences';
-import { firstQueuedSharedGame, sharedGameId } from './utils/sharedSession';
+import { useCoOrganizers } from './hooks/useCoOrganizers';
+import { finishExpectation, sharedGameId } from './utils/sharedSession';
 import { playerViewUrl } from './utils/playerView';
 import { newLiveEditConflicts } from './utils/liveEditValidation';
 import { MINIMUM_MATCHUP_QUALITY, type QualityWeights } from './utils/gameQuality';
@@ -1023,9 +1024,32 @@ function BadmintonPlanner() {
   }, [gameMinutes, numCourts, savedPlans, players, playerHistory, isSharedSession]);
 
   const sharedTarget = !transferTarget && isFirebaseConfigured() ? (initialShareId ?? (isSharedSession ? shareId : null)) : null;
-  const sharedSync = useSharedSessionSync({ shareId: sharedTarget, payload: buildSharePayload(), isAdmin, planEditing: isGenerating,
+  const [previewing, setPreviewing] = useState(false);
+  const recordCommit = useRef<() => void>(() => {});
+  const sharedSync = useSharedSessionSync({ shareId: sharedTarget, payload: buildSharePayload(), isAdmin, planEditing: isGenerating || !!editingSlot, onCommit: () => recordCommit.current(),
     applyRemote: data => applySharePayload(data, sharedTarget ?? undefined),
   });
+  const co = useCoOrganizers(sharedTarget, isAdmin, sharedSync.status === 'saved' && !sharedSync.hasPendingChanges, {
+    preferredPairs, preferMixedTeams, qualityWeights,
+    levels: Object.fromEntries(players.map(p => [p.id ?? p.name, p.level ?? null])),
+  }, prefs => {
+    patchState({ preferredPairs: prefs.preferredPairs, preferMixedTeams: prefs.preferMixedTeams,
+      players: players.map(p => Object.hasOwn(prefs.levels, p.id ?? p.name)
+        ? { ...p, level: (prefs.levels[p.id ?? p.name] ?? undefined) as Player['level'] } : p) });
+    setQualityWeights(prefs.qualityWeights);
+  }, Boolean(isGenerating || editingSlot || pendingOverwrite || pendingSessionChange || (previewing && queuePromotionPrompt)), sharedSync.latest?.revision ?? 0);
+  useEffect(() => { if (!queuePromotionPrompt) setPreviewing(false); }, [queuePromotionPrompt]);
+  recordCommit.current = () => co.record('Updated the roster or schedule');
+  const performAction = async (action: Parameters<typeof sharedSync.performAction>[0]) => {
+    const saved = await sharedSync.performAction(action);
+    if (saved) {
+      const labels = { start: 'Started a game', finish: 'Finished a game', finish_all: 'Ended all games', start_timers: 'Started timers', undo: 'Undid a finish' };
+      const game = action.type === 'finish' && sharedSync.latest
+        ? liveGames.find(g => sharedGameId(sharedSync.latest!, g.slot, g.court) === action.gameId) : undefined;
+      co.record(game ? 'Finished Court ' + courtNumber(game.displayCourt ?? game.court) : labels[action.type]);
+    }
+    return saved;
+  };
   publicationSnapshot.current = { payload: buildSharePayload(), status: sharedSync.status,
     source: JSON.stringify([initialShareId, shareId, isSharedSession, transferTarget?.id ?? null]) };
   useEffect(() => {
@@ -1056,9 +1080,8 @@ function BadmintonPlanner() {
     if (sharedSync.status !== 'saved') { patchState({ sessionChangeNotice: 'Wait for the shared session to finish saving, or retry its connection, before changing game progress.' }); return; }
     // Bind the action to the card actually rendered, never a newer buffered lineup.
     const rendered = { ...payload, ...(!sharedSync.latest?.ids ? { ids: undefined } : {}), ...(!sharedSync.latest?.planId ? { planId: undefined } : {}) };
-    const next = type === 'finish' ? firstQueuedSharedGame(rendered, liveGames, completedGames) : undefined;
-    void sharedSync.performAction({ type, at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(rendered, slot, court),
-      ...(type === 'finish' ? { expectedNextGameId: next ? sharedGameId(rendered, next.slot, next.court) : null } : {}),
+    void performAction({ type, at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(rendered, slot, court),
+      ...(type === 'finish' ? finishExpectation(rendered, liveGames, completedGames, co.synced ? sharedSync.latest?.revision ?? 0 : undefined) : {}),
       ...(displayCourt != null ? { displayCourt } : {}),
     });
   };
@@ -1072,7 +1095,7 @@ function BadmintonPlanner() {
       const payload = buildSharePayload();
       if (!payload) return;
       const rendered = { ...payload, ...(!sharedSync.latest?.ids ? { ids: undefined } : {}), ...(!sharedSync.latest?.planId ? { planId: undefined } : {}) };
-      void sharedSync.performAction({ type: 'finish_all', id: crypto.randomUUID(), at,
+      void performAction({ type: 'finish_all', id: crypto.randomUUID(), at,
         gameIds: liveGames.map(game => sharedGameId(rendered, game.slot, game.court)),
       }).then(saved => { if (saved) log(); });
       return;
@@ -1099,7 +1122,7 @@ function BadmintonPlanner() {
     const payload = buildSharePayload();
     if (!payload) return;
     const rendered = { ...payload, ...(!sharedSync.latest?.ids ? { ids: undefined } : {}), ...(!sharedSync.latest?.planId ? { planId: undefined } : {}) };
-    void sharedSync.performAction({ type: 'start_timers', id: crypto.randomUUID(), at: now,
+    void performAction({ type: 'start_timers', id: crypto.randomUUID(), at: now,
       gameIds: targets.map(game => sharedGameId(rendered, game.slot, game.court)),
     }).then(saved => { if (saved) logTimers(); });
   };
@@ -1109,6 +1132,7 @@ function BadmintonPlanner() {
     return previewQueueReshuffle();
   };
   const confirmSessionReshuffle = async (changes: QueueChange[], court: number) => {
+    if (co.active && !await co.acquire('reshuffling')) return;
     if (!sharedTarget) { confirmQueueReshuffle(changes, court); return; }
     const first = changes[0];
     const latest = sharedSync.latest;
@@ -1118,7 +1142,7 @@ function BadmintonPlanner() {
       patchState({ queuePromotionPrompt: null, sessionChangeNotice: 'The shared queue changed. Review it before reshuffling.' });
       return;
     }
-    const saved = await sharedSync.performAction({ type: 'start', id: crypto.randomUUID(), at: Date.now(),
+    const saved = await performAction({ type: 'start', id: crypto.randomUUID(), at: Date.now(),
       gameId: sharedGameId(latest, first.slot, first.court - 1), displayCourt: court - 1, reshuffle: { revision, changes } });
     if (saved) liveQueueDebug('queue:promote', { flowId: queuePromotionPrompt.flowId, reason: 'operator-reshuffle', changes, promotedPhysicalCourt: court });
     patchState({ queuePromotionPrompt: null, sessionChangeNotice: saved ? null : 'Reshuffle not confirmed. Check shared session status before retrying.' });
@@ -1136,7 +1160,7 @@ function BadmintonPlanner() {
       patchState({ queuePromotionPrompt: null, sessionChangeNotice: 'That lineup changed on another device. Review the updated queue before starting it.' });
       return;
     }
-    void sharedSync.performAction({ type: 'start', at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(latest, selected.slot, courtIndex),
+    void performAction({ type: 'start', at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(latest, selected.slot, courtIndex),
       displayCourt: court - 1,
       ...(choice === 'substitute' ? { replacements } : {}),
     }).then(saved => {
@@ -1248,19 +1272,19 @@ function BadmintonPlanner() {
     minGames={minGames}
     maxGames={maxGames}
     slotTime={slotTime}
-    startSlotEdit={startSlotEdit}
-    applySlotEdit={applySlotEdit}
-    applySlotEditOnly={applySlotEditOnly}
+    startSlotEdit={slot => co.guard('editing slot ' + slot, () => startSlotEdit(slot))}
+    applySlotEdit={() => co.guard('applying edits', applySlotEdit)}
+    applySlotEditOnly={() => co.guard('applying edits', applySlotEditOnly)}
     cancelSlotEdit={() => patchState({ editingSlot: null, editLayout: null })}
     assignToPosition={assignToPosition}
     updateScore={updateScore}
     liveGames={liveGames}
     playedGames={playedGames} completedGames={completedGames}
     onToggleLive={toggleSessionGame}
-    onAdjustCourts={adjustCourtsAtSlot}
+    onAdjustCourts={(slot, delta) => co.guard('changing court capacity', () => adjustCourtsAtSlot(slot, delta))}
     courtNumber={courtNumber}
-    onAddVenueCourt={sharedTarget && !isAdmin ? undefined : addVenueCourt}
-    onReshuffleFromCourt={isGenerating || (sharedTarget && !isAdmin) ? undefined : reshuffleFromCourt}
+    onAddVenueCourt={sharedTarget && !isAdmin ? undefined : (slot, value) => co.guard('adding a court', () => addVenueCourt(slot, value))}
+    onReshuffleFromCourt={isGenerating || !!co.other || (sharedTarget && !isAdmin) ? undefined : (slot, court) => co.guard('reshuffling', () => reshuffleFromCourt(slot, court))}
     blockedPlayerNames={blockedPlayerNames}
     fromSlot={changeSlot}
     liveCapacity={liveCapacity}
@@ -1289,14 +1313,20 @@ function BadmintonPlanner() {
         {showShareModal && <ShareLinkModal copiedShareUrl={copiedShareUrl} sharedUrl={sharedUrl} shareIsUpdate={shareIsUpdate} hasExisting={isFirebaseConfigured() ? !!shareId : !!(shareId && shareToken)} copyShareUrl={copyShareUrl} copyOrganizerUrl={url => copyText(url)} publicationStatus={sharedSync.status === 'loading' ? 'connecting' : sharedSync.status === 'saving' ? 'pending' : sharedSync.status === 'saved' ? sharedSync.hasPendingChanges ? 'pending' : 'live' : 'paused'} newShareLink={() => shareLink(true)} close={() => patchState({ showShareModal: false })} />}
         {showImport && <ImportModal importText={importText} importError={importError} setImportText={value => patchState({ importText: value, importError: '' })} importSchedule={importSchedule} close={() => patchState({ showImport: false, importText: '', importError: '' })} />}
         {queuePromotionPrompt && <QueuePromotionModal key={queuePromotionPrompt.flowId} prompt={queuePromotionPrompt.prompt} courtNumber={courtNumber}
-          onPreview={!sharedTarget || isAdmin ? previewSessionReshuffle : undefined} onConfirmPreview={confirmSessionReshuffle}
+          onBack={() => setPreviewing(false)}
+          onPreview={co.other ? undefined : co.active ? async () => {
+            if (!await co.acquire('previewing a reshuffle')) return [];
+            const changes = previewSessionReshuffle();
+            setPreviewing(!!changes.length);
+            return changes;
+          } : !sharedTarget || isAdmin ? previewSessionReshuffle : undefined} onConfirmPreview={confirmSessionReshuffle}
           onUseLookahead={court => resolveSessionPromotion('lookahead', court)} onSubstitute={(replacements, court) => resolveSessionPromotion('substitute', court, replacements)} onCancel={cancelQueuePromotion} onLeaveOpen={sharedTarget ? cancelQueuePromotion : leavePromotionCourtOpen} />}
         {pendingSharedUndo && <div role="alertdialog" aria-label="Undo Finish" style={{ position: 'fixed', inset: 0, zIndex: 100, background: '#000b', display: 'grid', placeItems: 'center' }}><div style={{ background: C.card, padding: 24, borderRadius: 12, maxWidth: 420 }}>
           <h2>Undo Finish?</h2><p>This also stops the replacement game that was started. Confirm only if that replacement game has not actually begun play. If it has already finished or changed, undo will be blocked.</p>
-          <button onClick={() => { void sharedSync.performAction({ type: 'undo', at: Date.now(), id: crypto.randomUUID(), target: pendingSharedUndo, confirmDependents: true }); setPendingSharedUndo(null); }} style={{ minHeight: 48 }}>Undo Finish and stop replacement</button>
+          <button onClick={() => { void performAction({ type: 'undo', at: Date.now(), id: crypto.randomUUID(), target: pendingSharedUndo, confirmDependents: true }); setPendingSharedUndo(null); }} style={{ minHeight: 48 }}>Undo Finish and stop replacement</button>
           <button onClick={() => setPendingSharedUndo(null)} style={{ minHeight: 48, marginLeft: 8 }}>Cancel</button>
         </div></div>}
-        {pendingSessionChange && <SessionChangeModal {...pendingSessionChange} onConfirm={confirmSessionChange} onCancel={cancelSessionChange} />}
+        {pendingSessionChange && <SessionChangeModal {...pendingSessionChange} onConfirm={() => co.guard('updating upcoming games', confirmSessionChange)} onCancel={cancelSessionChange} />}
 
         <div style={{ marginBottom: 28, borderBottom: `1px solid ${C.border}`, paddingBottom: 16, display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
           <div style={{ flex: '1 1 180px', minWidth: 0 }}>
@@ -1376,6 +1406,7 @@ function BadmintonPlanner() {
 
         {sharedTarget && <div role={['conflict', 'error', 'not_found', 'expired'].includes(sharedSync.status) ? 'alert' : 'status'} style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, marginBottom: 16 }}>
           <strong>{({ loading: 'Loading shared session…', saving: 'Saving shared session…', saved: 'Shared session saved', offline: 'Offline — changes retained on this device', conflict: 'Session changed on another device — your draft is retained', not_found: 'This share link was not found. Ask the organizer to share it again.', expired: 'This share link has expired. Ask for a new link.', error: 'Could not load this shared schedule. Download debug logs for details.' })[sharedSync.status]}</strong>
+          {co.panel}
           {sharedSync.message && <p>{sharedSync.message}</p>}
           {sharedSync.hasRecovery && sharedSync.status !== 'conflict' && <button onClick={sharedSync.downloadDraft} style={{ marginLeft: 12, minHeight: 44 }}>Download retained draft</button>}
           {['offline', 'error'].includes(sharedSync.status) && <button onClick={sharedSync.retry} style={{ marginLeft: 12, minHeight: 44 }}>Retry connection</button>}
@@ -1406,7 +1437,7 @@ function BadmintonPlanner() {
             if (!sharedTarget) { restoreUndo(); return; }
             const action = sharedSync.latest?.actions?.at(-1);
             if (action?.promoted?.length) setPendingSharedUndo(action.id);
-            else if (action) void sharedSync.performAction({ type: 'undo', at: Date.now(), id: crypto.randomUUID(), target: action.id });
+            else if (action) void performAction({ type: 'undo', at: Date.now(), id: crypto.randomUUID(), target: action.id });
           }} disabled={isGenerating || (sharedTarget ? !sharedSync.latest?.actions?.length || sharedSync.status !== 'saved' : !state.undoSnapshot)} title={sharedTarget ? 'Undo last Finish' : 'Undo last action'} style={{ display: 'flex', alignItems: 'center', gap: 6, background: C.card, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6, padding: '12px 16px', minHeight: 44, fontSize: 13, fontFamily: FONT }}>
             <LucideIcon name="undo" size={16} /> {sharedTarget ? 'Undo last Finish' : 'Undo last action'}
           </button>
@@ -1522,7 +1553,7 @@ function BadmintonPlanner() {
         {selectedTab === 'setup' && players.length >= 4 && (
           <div className="action-buttons" style={{ marginBottom: result ? 8 : 24 }}>
             <button onClick={() => patchState({ showImport: true })} style={{ background: 'transparent', color: C.textDim, border: `1px dashed ${C.border}`, borderRadius: 8, padding: '14px 16px', fontSize: 13, fontFamily: FONT }}>Import</button>
-            <button className="generate-btn" onClick={generate} disabled={isGenerating} style={{ flex: 1, background: C.accentDim, color: '#fff', border: 'none', borderRadius: 8, padding: '14px', fontSize: 14, fontWeight: 700, fontFamily: FONT, letterSpacing: '1px', textTransform: 'uppercase', opacity: isGenerating ? 0.6 : 1, boxShadow: C.shadow }}>
+            <button className="generate-btn" onClick={() => co.guard('generating a schedule', generate)} disabled={isGenerating || !!co.other} style={{ flex: 1, background: C.accentDim, color: '#fff', border: 'none', borderRadius: 8, padding: '14px', fontSize: 14, fontWeight: 700, fontFamily: FONT, letterSpacing: '1px', textTransform: 'uppercase', opacity: isGenerating ? 0.6 : 1, boxShadow: C.shadow }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
                 <LucideIcon name="shuffle" size={15} />
                 {isGenerating ? `Slot ${genSlot} / ${totalSlots}…` : result ? 'Re-roll' : `Generate (${totalSlots} slots)`}
@@ -1556,7 +1587,7 @@ function BadmintonPlanner() {
         {pendingOverwrite && (
           <ConfirmOverwriteModal historyCount={pendingOverwrite === 'generate' ? rerollHistory.length : playedGames.length} liveCount={liveGames.length} isReroll={pendingOverwrite === 'generate'}
             rerollPreview={pendingOverwrite === 'generate' ? { nominal: rerollNominal, remaining: remainingCourtsPerSlot(rerollHistory, rerollNominal), resetNominal: getCourtsPerSlot({}) } : undefined}
-            onConfirm={executeOverwrite} onCancel={cancelOverwrite} />
+            onConfirm={reset => co.guard('replacing the schedule', () => executeOverwrite(reset))} onCancel={cancelOverwrite} />
         )}
 
         {selectedTab === 'setup' && <>
@@ -1574,7 +1605,7 @@ function BadmintonPlanner() {
               ))}
             </div>
             <span style={{ fontSize: 12, color: C.textDim, flex: 1 }}>courts onwards</span>
-            <button disabled={changeSlot > totalSlots} onClick={() => regenerateUpcoming(fromSlot, fromSlotCourts)} style={{ background: C.accentDim, color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, fontWeight: 600, fontFamily: FONT }}>Apply</button>
+            <button disabled={changeSlot > totalSlots} onClick={() => co.guard('regenerating games', () => regenerateUpcoming(fromSlot, fromSlotCourts))} style={{ background: C.accentDim, color: '#fff', border: 'none', borderRadius: 6, padding: '6px 12px', fontSize: 12, fontWeight: 600, fontFamily: FONT }}>Apply</button>
             <span style={{ width: '100%', fontSize: 12, color: C.textDim }}>First changeable slot: {changeSlot <= totalSlots ? changeSlot : 'none'}. Current and completed games stay unchanged.</span>
           </div>
         )}

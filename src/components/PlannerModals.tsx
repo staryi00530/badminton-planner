@@ -37,9 +37,10 @@ export function PinPromptModal({ pinInput, pinError, setPinInput, submitPin, clo
 
 export type QueuePromotionPrompt = NonNullable<QueueRuntimeState['queuePromotionPrompt']>['prompt'];
 
-export function QueuePromotionModal({ prompt, onPreview, onConfirmPreview, onUseLookahead, onSubstitute, onCancel, onLeaveOpen, courtNumber = index => index + 1 }: {
+export function QueuePromotionModal({ prompt, onPreview, onBack, onConfirmPreview, onUseLookahead, onSubstitute, onCancel, onLeaveOpen, courtNumber = index => index + 1 }: {
   prompt: QueuePromotionPrompt;
-  onPreview?: () => QueueChange[];
+  onPreview?: () => QueueChange[] | Promise<QueueChange[]>;
+  onBack?: () => void;
   onConfirmPreview?: (changes: QueueChange[], court: number) => void;
   onUseLookahead: (court: number) => void;
   onSubstitute: (replacements: Array<{ replacee: string; replacer: string }>, court: number) => void;
@@ -72,7 +73,7 @@ export function QueuePromotionModal({ prompt, onPreview, onConfirmPreview, onUse
       </div>)}
       <div style={{ display: 'grid', gap: 8 }}>
         <button style={primary} onClick={() => onConfirmPreview?.(preview, court)}>Apply and start on Court {courtNumber(court - 1)}</button>
-        <button style={action} onClick={() => setPreview(null)}>Back to options</button>
+        <button style={action} onClick={() => { setPreview(null); onBack?.(); }}>Back to options</button>
       </div>
     </ModalShell>
   );
@@ -120,7 +121,7 @@ export function QueuePromotionModal({ prompt, onPreview, onConfirmPreview, onUse
             : `All ${skip} queued game${skip === 1 ? ' is' : 's are'} blocked.`}
         </p>}
         {onPreview && onConfirmPreview && <button aria-label="Reshuffle next games" style={recommend ? primary : action}
-          onClick={() => setPreview(onPreview())}>Reshuffle next games{recommend && ' · Recommended'}</button>}
+          onClick={() => { const result = onPreview(); if (Array.isArray(result)) setPreview(result); else void result.then(setPreview); }}>Reshuffle next games{recommend && ' · Recommended'}</button>}
         {preview?.length === 0 && <p role="status" style={{ color: C.amber, fontSize: 13 }}>
           No playable reshuffle found with the available players. Try a substitution or leave the court open.
         </p>}
@@ -291,7 +292,7 @@ export function ShareLinkModal({ copiedShareUrl, sharedUrl, shareIsUpdate, hasEx
       </div>
       {isPlayerLink && <div style={{ marginTop: 16 }}>
         <p style={{ fontWeight: 700, fontSize: 13, margin: '0 0 6px' }}>Organizer session link</p>
-        <p style={{ color: C.textDim, fontSize: 12 }}>Use this on your organizing iPad to keep publishing live updates. For private levels and preferences, use Transfer organizer setup separately.</p>
+        <p style={{ color: C.textDim, fontSize: 12 }}>Use this on your organizing iPad to keep publishing live updates. To manage courts together, close this dialog and open Co-organizers under Shared session saved.</p>
         <input aria-label="Organizer session link" readOnly value={organizerUrl.toString()} onFocus={event => event.target.select()} style={{ width: '100%', boxSizing: 'border-box', minHeight: 44, background: C.bg, color: C.textDim, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px 10px', fontSize: 11, fontFamily: 'monospace' }} />
         {copyOrganizerUrl && <button onClick={() => copyOrganizerUrl(organizerUrl.toString())} style={{ minHeight: 44, width: '100%', marginTop: 6, background: C.card, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6, fontFamily: FONT }}>Copy organizer link</button>}
       </div>}
