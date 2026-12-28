@@ -39,7 +39,7 @@ function transport(initial: SharePayload) {
   };
 }
 
-function pair() {
+function pair(loseFinishResponse = false) {
   const initial: SharePayload = {
     v: 1,
     revision: 0,
@@ -84,7 +84,29 @@ function pair() {
     },
   };
   const cloud = transport(initial);
-  const device = (recoveryStorage: Storage) =>
+  const retries: string[] = [];
+  const unreliable: SharedTransport = {
+    ...cloud.api,
+    subscribe: (id, receive, error) =>
+      cloud.api.subscribe(
+        id,
+        (data) => {
+          if (!offline) receive(data);
+        },
+        error,
+      ),
+    action: async (id, action) => {
+      retries.push(action.id);
+      if (loseFinishResponse && retries.length === 1) {
+        offline = true;
+        await cloud.api.action(id, action);
+        throw new Error('Connection lost before Finish acknowledgement');
+      }
+      return cloud.api.action(id, action);
+    },
+  };
+  let offline = false;
+  const device = (recoveryStorage: Storage, transport: SharedTransport) =>
     renderHook(() => {
       const [payload, set] = useState(initial);
       const sync = useSharedSessionSync({
@@ -95,13 +117,13 @@ function pair() {
           set(p);
           return p;
         },
-        transport: cloud.api,
+        transport,
         recoveryStorage,
       });
       return { payload, set, ...sync };
     });
-  const a = device(sessionStorage),
-    b = device(localStorage);
+  const a = device(sessionStorage, unreliable),
+    b = device(localStorage, cloud.api);
   const finish = (court: number) => ({
     type: 'finish' as const,
     id: crypto.randomUUID(),
@@ -109,7 +131,17 @@ function pair() {
     gameId: sharedGameId(initial, 1, court),
     ...finishExpectation(initial, initial.runtime!.live!, [], 0),
   });
-  return { cloud, a, b, initial, finish };
+  return {
+    cloud,
+    a,
+    b,
+    initial,
+    finish,
+    retries,
+    reconnect: () => {
+      offline = false;
+    },
+  };
 }
 beforeEach(() => {
   sessionStorage.clear();
@@ -205,15 +237,13 @@ it.each([3, 5])('preserves queue order across repeated simultaneous finishes on 
   for (let round = 0; round < 3 * courts; round++) {
     const live = board.runtime!.live!;
     const seen = finishExpectation(board, live, board.runtime!.completed!, board.revision);
-    const press = live
-      .slice(0, 2)
-      .map((g) => ({
-        type: 'finish' as const,
-        id: crypto.randomUUID(),
-        at: round + 1,
-        gameId: sharedGameId(board, g.slot, g.court),
-        ...seen,
-      }));
+    const press = live.slice(0, 2).map((g) => ({
+      type: 'finish' as const,
+      id: crypto.randomUUID(),
+      at: round + 1,
+      gameId: sharedGameId(board, g.slot, g.court),
+      ...seen,
+    }));
     for (const action of round % 2 ? press.reverse() : press) {
       board = applySharedAction(board, action)!;
       expect(board.runtime?.live).toHaveLength(courts);
@@ -224,4 +254,45 @@ it.each([3, 5])('preserves queue order across repeated simultaneous finishes on 
     Array.from({ length: 6 * courts }, (_, i) => sharedGameId(board, 2 + Math.floor(i / courts), i % courts)),
   );
   expect(board.history).toHaveLength(6 * courts);
+});
+
+it('keeps the undone board when an offline organizer retries a committed Finish', async () => {
+  const { a, b, cloud, finish, retries, reconnect } = pair(true);
+  await waitFor(() => expect([a.result.current.status, b.result.current.status]).toEqual(['saved', 'saved']));
+
+  const action = finish(0);
+  await act(async () => {
+    expect(await a.result.current.performAction(action)).toBe(false);
+  });
+  expect(a.result.current.status).toBe('offline');
+  expect(b.result.current.payload.history).toHaveLength(1);
+  expect(cloud.read().actions?.at(-1)?.promoted).toHaveLength(1);
+
+  await act(async () => {
+    expect(
+      await b.result.current.performAction({
+        type: 'undo',
+        id: crypto.randomUUID(),
+        at: 200,
+        target: action.id,
+        confirmDependents: true,
+      }),
+    ).toBe(true);
+  });
+  const restored = structuredClone(cloud.read());
+  expect(restored.history).toHaveLength(0);
+  expect(restored.runtime?.completed).toHaveLength(0);
+  expect(restored.runtime?.live?.map((game) => [game.slot, game.court])).toEqual([
+    [1, 0],
+    [1, 1],
+  ]);
+  expect(restored.receipts).toContain(action.id);
+
+  reconnect();
+  act(() => a.result.current.retry());
+  await waitFor(() => expect(a.result.current.status).toBe('saved'));
+  expect(retries).toEqual([action.id, action.id]);
+  expect(cloud.read()).toEqual(restored);
+  expect(a.result.current.payload).toEqual(restored);
+  expect(b.result.current.payload).toEqual(restored);
 });
