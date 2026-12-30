@@ -41,28 +41,41 @@ export function patchPlayerMetadata<T extends IdentityPlayer>(player:T,patch:Par
 export type SavedRosterPlayer = IdentityPlayer & Pick<Player, 'level' | 'quarantined'>;
 
 export function uniqueRosterPlayers<T extends SavedRosterPlayer>(records: T[]) {
-  const byId = new Map<string, T>();
-  const byNameAndGender = new Map<string, T>();
-  const options: T[] = [];
-
-  for (const record of records) {
-    const nameKey = `${identityNameKey(record.name)}:${record.gender}`;
-    const existing = (record.id ? byId.get(record.id) : undefined) ?? byNameAndGender.get(nameKey);
-    const option = existing ?? { ...record };
-    if (existing) {
-      option.id ??= record.id;
-      option.statsKey ??= record.statsKey;
-      option.level ??= record.level;
-      if (option.quarantined === undefined && record.quarantined !== undefined) option.quarantined = record.quarantined;
-      const previousNames = identityNameKey(option.name) === identityNameKey(record.name) ? [] : [record.name];
-      option.aliases = [...new Set([...(option.aliases ?? []), ...(record.aliases ?? []), ...previousNames])];
-    } else {
-      options.push(option);
+  const keys = records.map(record => [
+    JSON.stringify([identityNameKey(record.name), record.gender]),
+    ...(record.id ? [JSON.stringify([record.id])] : []),
+  ]);
+  const parents = records.map((_, index) => index);
+  const root = (index: number) => {
+    while (parents[index] !== index) {
+      parents[index] = parents[parents[index]!]!;
+      index = parents[index]!;
     }
+    return index;
+  };
+  const firstByKey = new Map<string, number>();
+  keys.forEach((recordKeys, index) => {
+    for (const key of recordKeys) {
+      const first = firstByKey.get(key);
+      if (first === undefined) firstByKey.set(key, index);
+      else parents[root(index)] = root(first);
+    }
+  });
 
-    if (record.id) byId.set(record.id, option);
-    byNameAndGender.set(nameKey, option);
-  }
-
-  return options;
+  const options = new Map<number, T>();
+  records.forEach((record, index) => {
+    const group = root(index);
+    const option = options.get(group);
+    if (!option) {
+      options.set(group, { ...record });
+      return;
+    }
+    option.id ??= record.id;
+    option.statsKey ??= record.statsKey;
+    option.level ??= record.level;
+    if (option.quarantined === undefined && record.quarantined !== undefined) option.quarantined = record.quarantined;
+    const previousNames = identityNameKey(option.name) === identityNameKey(record.name) ? [] : [record.name];
+    option.aliases = [...new Set([...(option.aliases ?? []), ...(record.aliases ?? []), ...previousNames])];
+  });
+  return [...options.values()];
 }

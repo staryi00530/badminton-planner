@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizePlayerIdentities, resolvePlayerIdentity, patchPlayerMetadata } from './playerIdentity';
+import { normalizePlayerIdentities, resolvePlayerIdentity, patchPlayerMetadata, uniqueRosterPlayers } from './playerIdentity';
 describe('player identity', () => {
  it('migrates roster and bank once and preserves statistics key', () => {
  const legacy = { name:'Alice', gender:'F' as const, availFrom:0, availTo:8 };
@@ -29,4 +29,12 @@ it('prefers the first metadata record for one resolved identity without hiding a
  const bank={...active,level:3,quarantined:false};
  expect(resolvePlayerIdentity('Al',[active,bank])).toBe(active);
  expect(resolvePlayerIdentity('Al',[active,bank,{...bank,id:'b'}])).toBeUndefined();
+});
+
+it('joins previously separate rows when a saved record connects a renamed player and an older ID', () => {
+  expect(uniqueRosterPlayers([
+    { id: 'active', name: 'Alicia', gender: 'F', level: 5 },
+    { id: 'legacy', name: 'Alice', gender: 'F', level: 3 },
+    { id: 'active', name: 'Alice', gender: 'F', level: 4 },
+  ])).toEqual([{ id: 'active', name: 'Alicia', gender: 'F', level: 5, aliases: ['Alice'] }]);
 });
