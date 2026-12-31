@@ -159,14 +159,15 @@ export async function verifyCo(newContext, baseUrl) {
   assert.ok((await rows(a)).includes('Test16'));
   assert.equal(db.board.revision, 2);
   assert.ok(!JSON.stringify(db.board).includes('Alex'));
-  db.board.slots[2].c[0][0][0] = 12;
+  const otherCourt = db.board.runtime.live.find(game => game.displayCourt === 1);
+  db.board.slots[2].c[0][0][0] = db.board.slots[otherCourt.slot - 1].c[otherCourt.court][0][0];
   const locked = await device(390, baseUrl + '?share=board', true);
   await expect(locked.getByTitle('Click to unlock score entry')).toBeVisible();
   await expect(locked.getByRole('list', { name: 'After Finish by court' }))
     .toContainText('Court 1: slot 3, scheduled court 2');
   await finish(locked, 1);
   await expect(locked.getByRole('button', { name: 'Past games (3)', exact: true })).toBeVisible();
-  assert.deepEqual(db.board.runtime.live.map(g => [g.slot, g.court]), [[2, 1], [3, 1]]);
+  assert.deepEqual(db.board.runtime.live.map(g => [g.slot, g.court]), [[otherCourt.slot, otherCourt.court], [3, 1]]);
   assert.deepEqual(errors, []);
   for (const p of [a, b, locked]) await p.context().close();
   console.log('PASS: two independent organizers finished different courts from the same queue head');
