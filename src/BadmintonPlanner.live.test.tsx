@@ -275,7 +275,7 @@ describe('BadmintonPlanner live game flow', () => {
       expect(reshuffle()).toBeEnabled();
     });
 
-    it.each(['Substitute unavailable players', 'Use next playable game'])('undoes %s and restores the pending decision without creating another undo', async choice => {
+    it.each(['Substitute unavailable players', 'Use next playable game'])('undoes a Finish with queue resolution %s without creating another undo', async choice => {
       const user = userEvent.setup();
       if (choice === 'Use next playable game') {
         const plan = stored('bp-result');
@@ -287,11 +287,15 @@ describe('BadmintonPlanner live game flow', () => {
       await startNextVisibleGame(user);
       const before = stored('bp-result');
       await user.click(within(sectionFor('Current game')).getAllByText('Finish game')[0]!);
-      await user.click(screen.getByRole('button', { name: choice }));
+      if (choice === 'Substitute unavailable players') await user.click(screen.getByRole('button', { name: choice }));
       expect(screen.queryByRole('heading', { name: 'Court 1 is ready' })).not.toBeInTheDocument();
       await user.click(undo());
       expect(stored('bp-result')).toEqual(before);
-      expect(screen.getByRole('heading', { name: 'Court 1 is ready' })).toBeInTheDocument();
+      if (choice === 'Substitute unavailable players') {
+        expect(screen.getByRole('heading', { name: 'Court 1 is ready' })).toBeInTheDocument();
+      } else {
+        expect(stored('bp-completed-games')).toHaveLength(0);
+      }
       expect(within(sectionFor('Current game')).getAllByText('● LIVE')).toHaveLength(2);
       expect(undo()).toBeDisabled();
     });
@@ -1722,7 +1726,7 @@ describe('BadmintonPlanner live game flow', () => {
     });
   });
 
-  it('offers the next playable game as a one-step alternative without cascading further', async () => {
+  it('automatically promotes the next playable game without cascading further', async () => {
     const user = userEvent.setup();
     const players = Array.from({ length: 12 }, (_, i) => makePlayer(`P${i + 1}`));
     const result = {
@@ -1743,9 +1747,7 @@ describe('BadmintonPlanner live game flow', () => {
     await startNextVisibleGame(user);
     await user.click(required(within(sectionFor('Current game')).getAllByText('Finish game')[0]));
 
-    expect(screen.getByRole('heading', { name: 'Court 1 is ready' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Use next playable game' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Use next playable game' }));
+    expect(screen.queryByRole('button', { name: 'Use next playable game' })).not.toBeInTheDocument();
 
     await waitFor(() => {
       const current = sectionFor('Current game');

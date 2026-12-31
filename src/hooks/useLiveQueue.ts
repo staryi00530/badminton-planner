@@ -625,11 +625,11 @@ export function useLiveQueue({
     return !player || player.quarantined || hasLeft(player, Math.max(slot, attendanceSlot)) || player.availFrom > slot - 1 || player.availTo < slot - 1;
   }, [eligiblePlayers, attendanceSlot]);
 
-  const buildPromotion = (nextLiveGames: GameRef[], nextCompletedGames: GameRef[], changedSlot: number, lane: number, targetLiveCount: number, reservedCount = 0) => {
+  const buildPromotion = (nextLiveGames: GameRef[], nextCompletedGames: GameRef[], changedSlot: number, lane: number, targetLiveCount: number, reservedCount = 0, previousPlayers?: string[]) => {
     if (!result) return null;
     const decision = getQueuePromotionDecision({
       schedule: result.schedule, liveGames: nextLiveGames, completedGames: nextCompletedGames,
-      changedSlot, previewFromSlot, reservedCount, suspendedPlayerNames, courtRestrictions, unavailableAtSlot,
+      changedSlot, previewFromSlot, reservedCount, suspendedPlayerNames, courtRestrictions, unavailableAtSlot, previousPlayers,
     });
     if (!decision.first) return null;
     const firstGame = describeGames([decision.first], result)[0]!;
@@ -682,10 +682,24 @@ export function useLiveQueue({
     };
   };
 
+  const previewFinish = (finishing: GameRef) => result ? getQueuePromotionDecision({
+    schedule: result.schedule,
+    liveGames: liveGames.filter(game => !gameMatches(game, finishing.slot, finishing.court)),
+    completedGames: [...completedGames, finishing],
+    changedSlot: finishing.slot,
+    previewFromSlot,
+    reservedCount: readyLaneCount(liveCapacity, liveGames.length),
+    suspendedPlayerNames, courtRestrictions, unavailableAtSlot,
+    previousPlayers: finishing.players ?? courtPlayersForLog(result, finishing),
+  }) : null;
+
   const finishWithPreview = (nextLiveGames: GameRef[], changedSlot: number, nextCompletedGames: GameRef[],
     lane: number, targetLiveCount: number, completionPatch: Pick<RuntimePatch, 'scores' | 'winLoss'> = {}) => {
+    const finished = nextCompletedGames.find(game => !hasGame(completedGames, game.slot, game.court));
+    const previousPlayers = finished && result ? finished.players ?? courtPlayersForLog(result, finished) : undefined;
     const proposal = nextLiveGames.length < targetLiveCount
-      ? buildPromotion(nextLiveGames, nextCompletedGames, changedSlot, lane, targetLiveCount, readyLaneCount(liveCapacity, liveGames.length)) : null;
+      ? buildPromotion(nextLiveGames, nextCompletedGames, changedSlot, lane, targetLiveCount,
+        readyLaneCount(liveCapacity, liveGames.length), previousPlayers) : null;
     if (proposal?.pending.prompt.blockedPlayers.length) {
       liveQueueDebug('queue:blocked', { flowId: proposal.pending.flowId, expected: proposal.pending.prompt.firstGame,
         blockers: proposal.pending.prompt.blockedReasons, alternative: proposal.pending.prompt.lookaheadGame });
@@ -1079,6 +1093,7 @@ export function useLiveQueue({
   return {
     applyLiveGamesUpdate,
     finishWithPreview,
+    previewFinish,
     adjustCourtsAtSlot,
     blockedPlayerNames,
     changeSlot,

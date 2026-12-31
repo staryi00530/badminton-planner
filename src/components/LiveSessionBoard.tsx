@@ -27,6 +27,7 @@ interface LiveSessionBoardProps extends ScheduleGridProps {
   endAllDisabled?: boolean;
   onStartSessionTimers?: (target?: GameRef) => void;
   onAddVenueCourt?: (slot: number, number: string) => void;
+  previewNextAfterFinish?: (game: GameRef) => GameRef | undefined;
   onReviewQueuedGame?: (court: number) => void;
   sessionTimersDisabled?: boolean;
   waitingPanel?: ReactNode;
@@ -105,6 +106,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   }).filter(lane => lane.index < upcomingCapacity || lane.current);
   const upcoming = pending.slice(readyGames.length);
   const nextGames = upcoming.slice(0, capacity);
+  const finishPreviews = new Map(live.map(game => [key(game.slot.slot, game.court), props.previewNextAfterFinish?.(game.ref)]));
   const blockedHead = nextGames[0] && waitingReason(nextGames[0]);
   const nextPlayable = blockedHead ? upcoming.find(game => !waitingReason(game)) : undefined;
   const futureGames = upcoming.slice(capacity);
@@ -119,7 +121,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
         ? 'Games are live. Select Finish game on the court when its game is over.'
         : 'No more games. The session is complete.';
   type Preview = { slot: number; court: number; players: string[] };
-  const previous = useRef<{ plan?: string; expected?: Preview; completed: Set<string>; live: Set<string>; sequence: number } | null>(null);
+  const previous = useRef<{ plan?: string; expected?: Preview; finishOptions?: Map<string, Preview>; completed: Set<string>; live: Set<string>; sequence: number } | null>(null);
   useEffect(() => {
     const describe = (game: { slot: SlotResult; court: number }) => {
       const court = game.slot.courts[game.court];
@@ -136,7 +138,9 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
         const actual = live.filter(g => !prior.live.has(key(g.slot.slot, g.court)))
           .map(g => ({ ...describe(g), players: g.ref.players ?? describe(g).players,
             venueCourt: courtNumber(g.displayCourt), startedAt: g.ref.startedAt }));
-        const expected = prior.expected;
+        const expected = prior.finishOptions
+          ? prior.finishOptions.get(key(finished[0]!.slot, finished[0]!.court))
+          : prior.expected;
         const promoted = actual[0];
         const matched = !!expected && !!promoted && expected.slot === promoted.slot && expected.court === promoted.court
           && expected.players.every((name, i) => name === promoted.players[i]);
@@ -148,7 +152,11 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
           expected: expected ?? null, actual, matched, reason, flowId: decision?.details.flowId });
       }
     }
-    previous.current = { plan: result.planId, expected: nextGames[0] && describe(nextGames[0]), completed, live: liveKeys,
+    const finishOptions = props.previewNextAfterFinish ? new Map([...finishPreviews].flatMap(([game, next]) => {
+      const slot = next && result.schedule.find(item => item.slot === next.slot);
+      return slot && next ? [[game, describe({ slot, court: next.court })] as const] : [];
+    })) : undefined;
+    previous.current = { plan: result.planId, expected: nextGames[0] && describe(nextGames[0]), finishOptions, completed, live: liveKeys,
       sequence: lastQueueSequence() };
     liveQueueDebug('board:render', {
       fromSlot,
@@ -277,7 +285,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     <section className="match-center-current" style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Current game</h3>
       <div className="schedule-grid court-row">
-        {lanes.map(lane => <div key={lane.index} role="region" aria-label={`Court ${courtNumber(lane.index)}`} style={{ minWidth: 0 }}>
+        {lanes.map(lane => <div key={lane.index} role="region" aria-label={'Court ' + courtNumber(lane.index)} style={{ minWidth: 0 }}>
           {props.isAdmin && props.onStartSessionTimers && lane.current && lane.current.ref.startedAt == null &&
             <button type="button" style={{ ...secondaryButton, width: '100%', minHeight: 44 }}
               disabled={props.sessionTimersDisabled} aria-label={`Start timer on Court ${courtNumber(lane.index)}`}
@@ -293,7 +301,16 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     </section>
     {(nextGames.length > 0 || (upcomingSlot && upcomingSlot.courts.length < capacity)) && <section className="match-center-next" style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Next game</h3>
-      {nextGames.length > 0 && <p style={{ fontSize: 12, color: C.textMuted }}>The first lineup goes to whichever court finishes next. If blocked, you choose how to proceed.</p>}
+      {nextGames.length > 0 && <p style={{ fontSize: 12, color: C.textMuted }}>After a Finish, the board checks the next five queued games for an available lineup with fewer repeat players.</p>}
+      {props.previewNextAfterFinish && live.length > 0 && <ul aria-label="After Finish by court"
+        style={{ margin: '0 0 10px', paddingLeft: 18, fontSize: 12, color: C.textDim }}>
+        {live.map(game => {
+          const gameKey = key(game.slot.slot, game.court);
+          const next = finishPreviews.get(gameKey);
+          return <li key={gameKey}>Court {courtNumber(game.displayCourt)}: {next
+            ? 'slot ' + next.slot + ', scheduled court ' + courtNumber(next.court) : 'no automatic promotion'}</li>;
+        })}
+      </ul>}
       {blockedHead && <p style={{ fontSize: 12, color: C.amber }}>
         First in queue is blocked. {nextPlayable
           ? 'Next playable option is slot ' + nextPlayable.slot.slot + ', scheduled court ' + courtNumber(nextPlayable.court) + '.'

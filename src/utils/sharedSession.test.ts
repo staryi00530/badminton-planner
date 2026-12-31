@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySharedAction, commitSharedSnapshot, sharedGameId } from './sharedSession';
+import { applySharedAction, commitSharedSnapshot, finishExpectation, preferredSharedFinishGame, sharedGameId } from './sharedSession';
 import type { SharePayload } from '../types';
 
 function session(): SharePayload {
@@ -71,6 +71,19 @@ describe('shared session transactions', () => {
       ...start, replacements: [{ replacee: 'P1', replacer: 'P8' }],
     })).toBeNull();
     expect(applySharedAction({ ...base, courtRestrictions: [['P0', 'P8']] }, start)?.runtime?.live).toHaveLength(1);
+  });
+
+  it('previews and promotes a playable lineup with fewer repeats', () => {
+    const base = session();
+    const [finishing] = base.runtime!.live!;
+    base.slots[1]!.c = [[[4, 8], [9, 10]], [[0, 1], [2, 3]]];
+    base.slots.push({ s: 3, c: [[[8, 9], [10, 11]]], sit: [] });
+    const action = { type: 'finish' as const, id: 'finish', gameId: sharedGameId(base, 1, 0),
+      ...finishExpectation(base, base.runtime!.live!, []) };
+    expect(preferredSharedFinishGame(base, base.runtime!.live!, [], finishing!)).toEqual({ slot: 3, court: 0 });
+    const saved = applySharedAction(base, action)!;
+    expect(saved.runtime?.live?.at(-1)).toMatchObject({ slot: 3, court: 0, displayCourt: 0 });
+    expect(saved.slots).toEqual(base.slots);
   });
 
   it('repairs only the first pending appearance of a player substituted onto court', () => {

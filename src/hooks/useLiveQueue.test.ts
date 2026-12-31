@@ -126,8 +126,11 @@ describe('useLiveQueue future session changes with the real scheduler', () => {
     const plan = structuredClone(result.current.state.result!);
     const secondLiveCourt = plan.schedule[0]!.courts[1]!;
     const blockedPlayer = secondLiveCourt.teamA[0]!;
-    const queuedCourt = plan.schedule[1]!.courts[0]!;
-    queuedCourt.teamA[0] = { ...blockedPlayer };
+    for (const slot of plan.schedule.slice(1)) {
+      for (const court of slot.courts) {
+        if (![...court.teamA, ...court.teamB].some(player => player.name === blockedPlayer.name)) court.teamA[0] = { ...blockedPlayer };
+      }
+    }
 
     act(() => result.current.patchState({
       result: plan,

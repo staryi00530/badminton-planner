@@ -10,7 +10,7 @@ import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } fr
 import { sharedContentKey, useSharedSessionSync } from './hooks/useSharedSessionSync';
 import { loadQualityWeights, saveQualityWeights } from './utils/qualityPreferences';
 import { useCoOrganizers } from './hooks/useCoOrganizers';
-import { finishExpectation, sharedGameId } from './utils/sharedSession';
+import { finishExpectation, preferredSharedFinishGame, sharedGameId } from './utils/sharedSession';
 import { playerViewUrl } from './utils/playerView';
 import { newLiveEditConflicts } from './utils/liveEditValidation';
 import { MINIMUM_MATCHUP_QUALITY, type QualityWeights } from './utils/gameQuality';
@@ -406,6 +406,7 @@ function BadmintonPlanner() {
   const {
     applyLiveGamesUpdate,
     finishWithPreview,
+    previewFinish,
     adjustCourtsAtSlot,
     blockedPlayerNames,
     changeSlot,
@@ -1281,6 +1282,14 @@ function BadmintonPlanner() {
     liveGames={liveGames}
     playedGames={playedGames} completedGames={completedGames}
     onToggleLive={toggleSessionGame}
+    previewNextAfterFinish={game => {
+      if (sharedTarget) {
+        const payload = buildSharePayload();
+        return payload ? preferredSharedFinishGame(payload, liveGames, completedGames, game) : undefined;
+      }
+      const decision = previewFinish(game);
+      return decision && !decision.firstBlockedPlayers.length ? decision.first ?? undefined : undefined;
+    }}
     onAdjustCourts={(slot, delta) => co.guard('changing court capacity', () => adjustCourtsAtSlot(slot, delta))}
     courtNumber={courtNumber}
     onAddVenueCourt={sharedTarget && !isAdmin ? undefined : (slot, value) => co.guard('adding a court', () => addVenueCourt(slot, value))}

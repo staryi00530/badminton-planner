@@ -207,10 +207,27 @@ function playableCandidate(
 }
 
 /**
- * Only the head can start automatically. The board may offer a later game
- * or a short reshuffle, both requiring an explicit organizer decision.
+ * Choose an eligible near-term game when a Finish supplies the previous lineup.
+ * Open-court reviews retain queue order and offer explicit alternatives.
  */
-export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 'capacity'> & { reservedCount?: number }): QueuePromotionDecision {
+export function preferredPlayableGame<T>(candidates: T[], playable: (game: T) => boolean,
+  players: (game: T) => string[], previousPlayers: string[]) {
+  const previous = new Set(previousPlayers);
+  let best: T | undefined;
+  let fewestRepeats = Infinity;
+  for (const game of candidates.slice(0, 5)) {
+    if (!playable(game)) continue;
+    const repeats = players(game).filter(name => previous.has(name)).length;
+    if (repeats < fewestRepeats) {
+      best = game;
+      fewestRepeats = repeats;
+      if (repeats === 0) break;
+    }
+  }
+  return best;
+}
+
+export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 'capacity'> & { reservedCount?: number; previousPlayers?: string[] }): QueuePromotionDecision {
   const completedKeys = new Set(input.completedGames.map(gameKey));
   const liveKeys = new Set(input.liveGames.map(gameKey));
   const liveNames = new Set(input.liveGames.flatMap(game => courtPlayers(input.schedule, game)));
@@ -230,6 +247,10 @@ export function getQueuePromotionDecision(input: Omit<LiveQueueTransitionInput, 
   };
   const first = candidates[0] ?? null;
   if (!first) return { first: null, firstBlockedPlayers: [], lookahead: null, mode: 'substitute-first' };
+
+  const preferred = input.previousPlayers && preferredPlayableGame(candidates,
+    game => blocked(game).length === 0, game => courtPlayers(input.schedule, game), input.previousPlayers);
+  if (preferred) return { first: preferred, firstBlockedPlayers: [], lookahead: null, mode: 'promote-first' };
 
   const firstBlockedPlayers = blocked(first);
   if (firstBlockedPlayers.length === 0) {

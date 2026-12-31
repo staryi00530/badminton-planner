@@ -1,3 +1,4 @@
+import { preferredPlayableGame } from './liveQueueTransition';
 import { hasLeft } from './availability';
 import { reconcileWaitingClock, waitingPlayerStatuses, validWaitingClock } from './waitingClock';
 import type { QueueChange, SharePayload } from '../types';
@@ -9,7 +10,7 @@ import { makePlayedGame, mergePlayedGames } from './playedHistory';
 import { publicPlayedGames } from './playedHistoryCodec';
 
 export type SharedAction =
-  | { type: 'finish' | 'start'; id: string; gameId: string; reshuffle?: { revision: number; changes: QueueChange[] }; concurrentFinish?: { revision: number; following: string | null }; expectedNextGameId?: string | null; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
+  | { type: 'finish' | 'start'; id: string; gameId: string; reshuffle?: { revision: number; changes: QueueChange[] }; concurrentFinish?: { revision: number; following: string | null }; expectedNextGameId?: string | null; preferenceCandidates?: string[]; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
   | { type: 'finish_all'; id: string; at: number; gameIds: string[] }
   | { type: 'start_timers'; id: string; at: number; gameIds: string[] }
   | { type: 'undo'; id: string; target: string; at?: number; confirmDependents?: boolean };
@@ -41,14 +42,35 @@ function queuedGames(data: SharePayload, live: GameRef[], completed: GameRef[]) 
     .filter(game => game.slot >= firstVisible && !completed.some(item => same(item, game)) && !live.some(item => same(item, game))).slice(readyLaneCount(sharedCapacity(data, live, completed).capacity, live.length));
 }
 
+function sharedPlayerAvailable(data: SharePayload, index: number, slot: number, boundary: number) {
+  const player = data.p[index];
+  const availability = data.availability?.[index];
+  return !!player && !data.q?.includes(index) && !data.runtime?.suspended?.includes(player[0])
+    && (!availability || (slot - 1 >= availability.from && slot - 1 <= availability.to
+      && !hasLeft(availability, Math.max(boundary, slot))));
+}
+
+export function preferredSharedFinishGame(data: SharePayload, live: GameRef[], completed: GameRef[], finishing: GameRef) {
+  const { boundary } = sharedCapacity(data, live, completed);
+  const busy = new Set(live.filter(game => !same(game, finishing)).flatMap(game => indices(data, game)));
+  const names = (game: GameRef) => indices(data, game).map(index => data.p[index]?.[0] ?? '');
+  return preferredPlayableGame(queuedGames(data, live, completed), game => {
+    const lineup = indices(data, game);
+    return lineup.length === 4 && new Set(lineup).size === 4 && !findCourtRestriction(names(game), data.courtRestrictions)
+      && lineup.every(index => !busy.has(index) && sharedPlayerAvailable(data, index, game.slot, boundary));
+  }, names, finishing.players ?? names(finishing));
+}
+
 export function firstQueuedSharedGame(data: SharePayload, live: GameRef[], completed: GameRef[]) {
   return queuedGames(data, live, completed)[0];
 }
 
 export function finishExpectation(data: SharePayload, live: GameRef[], completed: GameRef[], revision?: number) {
-  const [head, following] = queuedGames(data, live, completed);
+  const queue = queuedGames(data, live, completed);
+  const [head, following] = queue;
   return {
     expectedNextGameId: head ? sharedGameId(data, head.slot, head.court) : null,
+    preferenceCandidates: queue.slice(0, 6).map(game => sharedGameId(data, game.slot, game.court)),
     ...(revision !== undefined && head ? { concurrentFinish: { revision, following: following ? sharedGameId(data, following.slot, following.court) : null } } : {}),
   };
 }
@@ -123,14 +145,10 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
   const acknowledgeDuplicate = () => ({ ...current, receipts: [...(current.receipts ?? []), action.id], revision: (current.revision ?? 0) + 1 });
   const { boundary, capacity } = sharedCapacity(data, live, completed);
   const allowedCourt = (game: GameRef) => !findCourtRestriction(indices(data, game).map(i => data.p[i]?.[0] ?? ''), decoded.courtRestrictions);
-  const playerAvailable = (i: number, slot: number) => i >= 0 && i < data.p.length && !data.q?.includes(i)
-    && !data.runtime?.suspended?.includes(data.p[i]![0])
-    && (!data.availability?.[i] || (slot - 1 >= data.availability[i]!.from && slot - 1 <= data.availability[i]!.to
-      && !hasLeft(data.availability[i]!, Math.max(boundary, slot))));
   const available = (game: GameRef) => {
     const roster = indices(data, game);
     return roster.length === 4 && new Set(roster).size === 4 && allowedCourt(game)
-      && roster.every(i => playerAvailable(i, game.slot));
+      && roster.every(i => sharedPlayerAvailable(data, i, game.slot, boundary));
   };
   const hasConflict = (game: GameRef, others: GameRef[]) => {
     const roster = new Set(indices(data, game));
@@ -188,7 +206,8 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
       if (completed.some(item => same(item, game))) return acknowledgeDuplicate();
       const active = live.find(item => same(item, game));
       if (!active) return null;
-      const head = firstQueuedSharedGame(data, live, completed);
+      const queue = queuedGames(data, live, completed);
+      const head = queue[0];
       const nextId = head ? sharedGameId(data, head.slot, head.court) : null;
       if (action.expectedNextGameId !== undefined && action.expectedNextGameId !== nextId) {
         // Only follow one intervening Finish that consumed exactly the rendered head.
@@ -198,12 +217,15 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
             !prior || prior.batch || prior.id !== current.receipts?.at(-1) ||
             !action.expectedNextGameId || prior.promoted?.[0]?.id !== action.expectedNextGameId) return null;
       }
+      const preferred = action.preferenceCandidates ? preferredSharedFinishGame(data, live, completed, active) : undefined;
       const played = makePlayedGame(decoded.result, decoded.players, { ...active, id: action.gameId }, decoded.scores, live, action.at ?? 0, boundary);
       if (!played) return null;
       data.history = mergePlayedGames(data.history, [played]);
       live = live.filter(item => !same(item, game));
       completed = [...completed, active];
-      const next = head && available(head) && !hasConflict(head, live) ? head : null;
+      const next = action.preferenceCandidates ? preferred
+        : head && available(head) && !hasConflict(head, live) ? head : undefined;
+      if (next && action.preferenceCandidates && !action.preferenceCandidates.includes(sharedGameId(data, next.slot, next.court))) return null;
       const used = new Set(live.map(g => g.displayCourt ?? g.court));
       const finishingLane = active.displayCourt ?? active.court;
       const lane = finishingLane < capacity && !used.has(finishingLane) ? finishingLane : Array.from({ length: capacity }, (_, i) => i).find(i => !used.has(i));
@@ -283,13 +305,13 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
           const court = slot.c[next.court]!;
           const lineup = court.flat().filter(player => player !== index);
           const replacement = data.p.findIndex((player, i) =>
-            player[1] === data.p[index]![1] && !assigned.has(i) && !busy.has(i) && playerAvailable(i, next.slot)
+            player[1] === data.p[index]![1] && !assigned.has(i) && !busy.has(i) && sharedPlayerAvailable(data, i, next.slot, boundary)
             && !findCourtRestriction([...lineup, i].map(id => data.p[id]![0]), decoded.courtRestrictions));
           if (replacement < 0) continue;
           slot.c[next.court] = court.map(team => team.map(i => i === index ? replacement : i));
           const stillAssigned = new Set(slot.c.flat(2));
           slot.sit = (slot.sit ?? []).filter(i => !stillAssigned.has(i));
-          if (!stillAssigned.has(index) && playerAvailable(index, next.slot) && !slot.sit.includes(index)) slot.sit.push(index);
+          if (!stillAssigned.has(index) && sharedPlayerAvailable(data, index, next.slot, boundary) && !slot.sit.includes(index)) slot.sit.push(index);
         }
       }
       // An explicitly accepted substitution fills the free lane left by this Finish.

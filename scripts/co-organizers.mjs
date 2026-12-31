@@ -39,7 +39,7 @@ export async function verifyCo(newContext, baseUrl) {
   });
   const clicks = [];
   const errors = [];
-  const device = async (width, url) => {
+  const device = async (width, url, locked = false) => {
     const context = await newContext(width);
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
@@ -47,8 +47,8 @@ export async function verifyCo(newContext, baseUrl) {
       errors.push(e.message);
       console.error(e.message);
     });
-    await page.addInitScript(() => {
-      Object.defineProperty(window, 'ADMIN_PIN', { configurable: true, get: () => null, set: () => {} });
+    await page.addInitScript((locked) => {
+      Object.defineProperty(window, 'ADMIN_PIN', { configurable: true, get: () => locked ? '1234' : null, set: () => {} });
       Object.defineProperty(navigator, 'clipboard', {
         value: {
           writeText: async (text) => {
@@ -56,7 +56,7 @@ export async function verifyCo(newContext, baseUrl) {
           },
         },
       });
-    });
+    }, locked);
     await page.exposeFunction('read', (id) => db[id]);
     await page.exposeFunction('barrier', async (action) => {
       clicks.push(action);
@@ -159,7 +159,15 @@ export async function verifyCo(newContext, baseUrl) {
   assert.ok((await rows(a)).includes('Test16'));
   assert.equal(db.board.revision, 2);
   assert.ok(!JSON.stringify(db.board).includes('Alex'));
+  db.board.slots[2].c[0][0][0] = 12;
+  const locked = await device(390, baseUrl + '?share=board', true);
+  await expect(locked.getByTitle('Click to unlock score entry')).toBeVisible();
+  await expect(locked.getByRole('list', { name: 'After Finish by court' }))
+    .toContainText('Court 1: slot 3, scheduled court 2');
+  await finish(locked, 1);
+  await expect(locked.getByRole('button', { name: 'Past games (3)', exact: true })).toBeVisible();
+  assert.deepEqual(db.board.runtime.live.map(g => [g.slot, g.court]), [[2, 1], [3, 1]]);
   assert.deepEqual(errors, []);
-  for (const p of [a, b]) await p.context().close();
+  for (const p of [a, b, locked]) await p.context().close();
   console.log('PASS: two independent organizers finished different courts from the same queue head');
 }
