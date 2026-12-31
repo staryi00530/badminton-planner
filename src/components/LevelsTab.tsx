@@ -1,8 +1,8 @@
 import { useState, type CSSProperties } from 'react';
-import { C, FONT } from '../constants';
+import { C } from '../constants';
 import type { Player } from '../types';
 import { identityNameKey, uniqueRosterPlayers, type SavedRosterPlayer } from '../utils/playerIdentity';
-import PlayerLevelControl from './PlayerLevelControl';
+import { field, secondaryButton, settingsBox } from '../theme';
 
 interface LevelsTabProps {
   players: Player[];
@@ -35,9 +35,7 @@ function groupByLevel(players: SavedRosterPlayer[]) {
 }
 
 const exportControlStyle: CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '8px 12px',
-  color: C.accent, background: C.card, border: `1px solid ${C.border}`, borderRadius: 6,
-  fontFamily: FONT, fontSize: 13, fontWeight: 700, textDecoration: 'none', cursor: 'pointer',
+  ...secondaryButton, display: 'inline-flex', alignItems: 'center', minHeight: 44, textDecoration: 'none',
 };
 
 export default function LevelsTab({ players, playerHistory, onChange, onCopy }: LevelsTabProps) {
@@ -74,18 +72,20 @@ export default function LevelsTab({ players, playerHistory, onChange, onCopy }: 
     <section aria-labelledby="levels-heading">
       <h2 id="levels-heading" style={{ fontSize: 16, margin: '0 0 6px' }}>Player levels</h2>
       <p style={{ color: C.textDim, fontSize: 13, margin: '0 0 14px' }}>Private ratings for future matchups.</p>
-      {savedPlayers.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+      {savedPlayers.length > 0 && <div style={{ ...settingsBox, display: 'grid', gap: 8, marginBottom: 12 }}>
         <input type="search" aria-label="Find a player" placeholder="Find a player"
-        value={search} onChange={event => setSearch(event.target.value)}
-        style={{
-          background: C.card, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6,
-          padding: '8px 12px', minHeight: 44, width: 'min(100%, 320px)', fontFamily: FONT,
-        }} />
-        <button type="button" onClick={copyNamesAndLevels} style={exportControlStyle}>Copy names and levels</button>
-        <a href={levelsCsvUrl(savedPlayers)} download="badminton-player-levels.csv" style={exportControlStyle}>
-          Export CSV
-        </a>
-        <button type="button" onClick={copyLevelsJson} style={exportControlStyle}>Copy JSON</button>
+          value={search} onChange={event => setSearch(event.target.value)}
+          style={{ ...field, minHeight: 44, width: '100%', maxWidth: 360 }} />
+        <details>
+          <summary style={{ cursor: 'pointer', fontSize: 13, paddingBlock: 8 }}>Copy or export levels</summary>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingBottom: 4 }}>
+            <button type="button" onClick={copyNamesAndLevels} style={exportControlStyle}>Copy names and levels</button>
+            <a href={levelsCsvUrl(savedPlayers)} download="badminton-player-levels.csv" style={exportControlStyle}>
+              Export CSV
+            </a>
+            <button type="button" onClick={copyLevelsJson} style={exportControlStyle}>Copy JSON</button>
+          </div>
+        </details>
       </div>}
       {copyFeedback && <p role="status" style={{ color: C.textDim, fontSize: 13 }}>
         {copyFeedback.copied ? 'Player levels copied.' : 'Clipboard unavailable. Select and copy the text below.'}
@@ -98,10 +98,9 @@ export default function LevelsTab({ players, playerHistory, onChange, onCopy }: 
         const headingId = `player-level-${level}`;
 
         return (
-          <section key={level} aria-labelledby={headingId} style={{ marginTop: 16 }}>
+          <section key={level} aria-labelledby={headingId} style={{ ...settingsBox, marginTop: 12, padding: 0 }}>
             <h3 id={headingId} style={{
-              margin: 0, padding: '8px 12px', background: C.card, border: `1px solid ${C.border}`,
-              borderRadius: 6, color: C.text, fontSize: 14,
+              margin: 0, padding: '10px 12px', borderBottom: '1px solid ' + C.border, color: C.text, fontSize: 14,
             }}>
               Level {level} <span style={{ color: C.textDim, fontWeight: 400 }}>({group.length})</span>
             </h3>
@@ -109,11 +108,14 @@ export default function LevelsTab({ players, playerHistory, onChange, onCopy }: 
               {group.map(player => (
                 <li key={player.id ?? `${player.name}:${player.gender}`}
                   style={{
-                    display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
-                    gap: '4px 12px', padding: '6px 8px', borderBottom: `1px solid ${C.border}`,
+                    display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center',
+                    gap: 12, padding: '4px 12px', borderBottom: '1px solid ' + C.border,
                   }}>
                   <span style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{player.name}</span>
-                  <PlayerLevelControl name={player.name} level={level} onChange={nextLevel => onChange(player, nextLevel)} />
+                  <select aria-label={'Level for ' + player.name} value={level} style={{ ...field, minHeight: 44 }}
+                    onChange={event => onChange(player, Number(event.target.value) as NonNullable<Player['level']>)}>
+                    {([1, 2, 3, 4, 5] as const).map(value => <option value={value} key={value}>Level {value}</option>)}
+                  </select>
                 </li>
               ))}
             </ul>

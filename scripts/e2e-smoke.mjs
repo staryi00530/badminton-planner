@@ -618,6 +618,15 @@ async function verifyQuarantine(newContext) {
     const bounds=await levelButton.boundingBox();assert.ok(bounds.width>=44&&bounds.height>=44,'level controls need touch-sized targets');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'admin roster must fit the viewport');
     await page.screenshot({path:join(artifacts,`admin-levels-${width}.png`),fullPage:true});
+    await page.getByRole('button', { name: 'Levels', exact: true }).click();
+    const level = page.getByRole('combobox', { name: 'Level for Arm', exact: true });
+    await expect(level).toHaveValue('4');
+    const levelBounds = await level.boundingBox();
+    assert.ok(levelBounds.width >= 44 && levelBounds.height >= 44, 'rating selector needs a touch-sized target');
+    await page.getByText('Copy or export levels').click();
+    await expect(page.getByRole('link', { name: 'Export CSV' })).toBeVisible();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Levels must fit the viewport');
+    await page.getByRole('button', { name: 'Setup', exact: true }).click();
     for (const name of ['Arm', 'Sitan', 'Eamon']) await page.getByRole('button', { name: `Quarantine ${name}`, exact: true }).click();
     const box = page.getByRole('region', { name: 'Quarantine', exact: true });
     await expect(box.getByRole('button', { name: /^Return .* to available$/ })).toHaveCount(3);

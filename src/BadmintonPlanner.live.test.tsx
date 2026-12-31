@@ -1106,15 +1106,16 @@ describe('BadmintonPlanner live game flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
     fireEvent.click(screen.getByRole('button', { name: 'Levels' }));
     const setLevel = (name: string, value: string) =>
-      fireEvent.click(within(screen.getByRole('group', { name: `Level for ${name}` })).getByRole('button', { name: value }));
+      fireEvent.change(screen.getByRole('combobox', { name: 'Level for ' + name }), { target: { value } });
     setLevel('P1', '5');
     setLevel('Bank only', '4');
     const levelSections = screen.getAllByRole('region', { name: /^Level \d/ });
     expect(levelSections.slice(0, 2).map(section => within(section).getByRole('heading').textContent))
       .toEqual(['Level 5 (1)', 'Level 4 (1)']);
-    expect(within(levelSections[0]!).getByRole('group', { name: 'Level for P1' })).toBeInTheDocument();
-    expect(within(levelSections[1]!).getByRole('group', { name: 'Level for Bank only' })).toBeInTheDocument();
+    expect(within(levelSections[0]!).getByRole('combobox', { name: 'Level for P1' })).toBeInTheDocument();
+    expect(within(levelSections[1]!).getByRole('combobox', { name: 'Level for Bank only' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find a player' }), { target: { value: 'Bank only' } });
+    await user.click(screen.getByText('Copy or export levels'));
     const exportLink = screen.getByRole('link', { name: 'Export CSV' });
     expect(exportLink).toHaveAttribute('download', 'badminton-player-levels.csv');
     const csv = decodeURIComponent(exportLink.getAttribute('href')!.split(',')[1]!);
@@ -1144,11 +1145,10 @@ describe('BadmintonPlanner live game flow', () => {
     unmount();
     render(<BadmintonPlanner />);
     expect(screen.getByRole('button', { name: 'Levels' })).toHaveAttribute('aria-current', 'page');
-    expect(within(screen.getByRole('group', { name: 'Level for Bank only' })).getByRole('button', { name: '4' }))
-      .toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('combobox', { name: 'Level for Bank only' })).toHaveValue('4');
     fireEvent.click(screen.getByTitle('Click to lock score entry'));
     expect(screen.queryByRole('button', { name: 'Levels' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('group', { name: 'Level for Bank only' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Level for Bank only' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Export CSV' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy JSON' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy names and levels' })).not.toBeInTheDocument();
