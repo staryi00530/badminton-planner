@@ -308,7 +308,7 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
           const gameKey = key(game.slot.slot, game.court);
           const next = finishPreviews.get(gameKey);
           return <li key={gameKey}>Court {courtNumber(game.displayCourt)}: {next
-            ? 'slot ' + next.slot + ', scheduled court ' + courtNumber(next.court) : 'no automatic promotion'}</li>;
+            ? 'slot ' + next.slot + ', scheduled court ' + courtNumber(next.court) : 'no queued lineup ready'}</li>;
         })}
       </ul>}
       {blockedHead && <p style={{ fontSize: 12, color: C.amber }}>

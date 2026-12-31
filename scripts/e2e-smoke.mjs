@@ -111,6 +111,7 @@ async function verifyBlockedQueue(newContext) {
       const ref = (slot,court,displayCourt) => ({slot,court,displayCourt,players:rounds[slot-1][court].map(i=>players[i].name)});
       const values = {players,result:{planId:'queue',schedule,gamesPlayed:players.map(()=>0)},numCourts:3,
         totalMinutes:105,gameMinutes:15,staggerMode:'custom','active-tab':'live','player-level-scale':5,
+        scores:{s6c0:{a:'1',b:'',applied:false}},
         'live-games':[ref(3,0,1),ref(4,0,2),ref(5,0,0)],'completed-games':[ref(1,0,0),ref(1,1,1),ref(1,2,2),ref(2,0,0)]};
       for(const [k,v] of Object.entries(values)) localStorage.setItem(prefix+'bp-'+k, JSON.stringify(v));
       if(prefix)localStorage.setItem(prefix+'bp-storage-seeded','1');

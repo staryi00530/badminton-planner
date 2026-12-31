@@ -16,6 +16,7 @@ interface PreviewInput {
   unavailable: (name: string, slot: number) => boolean;
   options: ScheduleOptions;
   waited: Record<string, number>;
+  previousPlayers?: string[];
 }
 
 const key = (slot: number, court: number) => slot + ':' + court;
@@ -24,6 +25,7 @@ const key = (slot: number, court: number) => slot + ':' + court;
 // nobody can appear twice, then write only those games back to their positions.
 export function previewReshuffle(input: PreviewInput): QueueChange[] {
   const { result, upcoming, players, history, busy, options, waited } = input;
+  const previous = new Set(input.previousPlayers ?? []);
   const rules = options.courtRestrictions?.map(([a,b]): [string, string] => [players[a]!.name, players[b]!.name]);
   const preferredPairs = options.preferredPairs?.map(([a,b]): [string, string] => [players[a]!.name, players[b]!.name]);
   for (let size = Math.min(3, upcoming.length); size > 0; size--) {
@@ -76,7 +78,8 @@ export function previewReshuffle(input: PreviewInput): QueueChange[] {
       const courts = plan?.schedule[0]?.courts;
       if (courts?.length !== count) break;
       const wait = (court: Court) => [...court.teamA, ...court.teamB].reduce((n, p) => n + (waited[p.name] ?? 0), 0);
-      for (const court of [...courts].sort((a,b) => wait(b) - wait(a))) {
+      const repeats = (court: Court) => [...court.teamA, ...court.teamB].filter(p => previous.has(p.name)).length;
+      for (const court of [...courts].sort((a,b) => repeats(a) - repeats(b) || wait(b) - wait(a))) {
         const target = window[changes.length]!;
         const names = [...court.teamA, ...court.teamB].map(p => p.name);
         names.forEach(name => used.add(name));

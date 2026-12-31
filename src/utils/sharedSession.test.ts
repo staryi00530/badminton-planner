@@ -86,6 +86,25 @@ describe('shared session transactions', () => {
     expect(saved.slots).toEqual(base.slots);
   });
 
+  it('commits a blocked Finish and its queue repair in one revision', () => {
+    const base = session();
+    base.slots[1]!.c = [[[4, 8], [9, 10]], [[5, 0], [1, 2]]];
+    const action = { type: 'finish' as const, id: 'blocked-finish', gameId: sharedGameId(base, 1, 0),
+      ...finishExpectation(base, base.runtime!.live!, []),
+      automaticRepair: { revision: 0, changes: [
+        { slot: 2, court: 1, before: ['P4', 'P8', 'P9', 'P10'], players: ['P8', 'P9', 'P10', 'P11'], busy: [] },
+      ] } };
+    const saved = applySharedAction(base, action)!;
+    expect(saved.revision).toBe(1);
+    expect(saved.runtime?.live?.at(-1)).toMatchObject({ slot: 2, court: 0, displayCourt: 0, players: ['P8', 'P9', 'P10', 'P11'] });
+    expect(saved.actions?.at(-1)?.promoted).toHaveLength(1);
+    expect(applySharedAction(saved, action)).toEqual(saved);
+    const stale = applySharedAction({ ...base, revision: 1 }, action)!;
+    expect(stale.slots).toEqual(base.slots);
+    expect(stale.runtime?.live).toHaveLength(1);
+    expect(stale.history).toHaveLength(1);
+  });
+
   it('repairs only the first pending appearance of a player substituted onto court', () => {
     const base = session();
     base.runtime = { live: [{ slot: 1, court: 1, displayCourt: 1 }], completed: [] };

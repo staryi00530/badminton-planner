@@ -407,6 +407,7 @@ function BadmintonPlanner() {
     applyLiveGamesUpdate,
     finishWithPreview,
     previewFinish,
+    repairAfterFinish,
     adjustCourtsAtSlot,
     blockedPlayerNames,
     changeSlot,
@@ -1081,7 +1082,12 @@ function BadmintonPlanner() {
     if (sharedSync.status !== 'saved') { patchState({ sessionChangeNotice: 'Wait for the shared session to finish saving, or retry its connection, before changing game progress.' }); return; }
     // Bind the action to the card actually rendered, never a newer buffered lineup.
     const rendered = { ...payload, ...(!sharedSync.latest?.ids ? { ids: undefined } : {}), ...(!sharedSync.latest?.planId ? { planId: undefined } : {}) };
+    const finishing = type === 'finish' ? liveGames.find(game => gameMatches(game, slot, court)) : undefined;
+    const changes = finishing && !co.other && !preferredSharedFinishGame(rendered, liveGames, completedGames, finishing)
+      ? repairAfterFinish(finishing) : [];
+    if (changes.length) liveQueueDebug('queue:automatic-repair-proposed', { changes });
     void performAction({ type, at: Date.now(), id: crypto.randomUUID(), gameId: sharedGameId(rendered, slot, court),
+      ...(changes.length ? { automaticRepair: { revision: sharedSync.latest?.revision ?? 0, changes } } : {}),
       ...(type === 'finish' ? finishExpectation(rendered, liveGames, completedGames, co.synced ? sharedSync.latest?.revision ?? 0 : undefined) : {}),
       ...(displayCourt != null ? { displayCourt } : {}),
     });

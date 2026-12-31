@@ -10,7 +10,7 @@ import { makePlayedGame, mergePlayedGames } from './playedHistory';
 import { publicPlayedGames } from './playedHistoryCodec';
 
 export type SharedAction =
-  | { type: 'finish' | 'start'; id: string; gameId: string; reshuffle?: { revision: number; changes: QueueChange[] }; concurrentFinish?: { revision: number; following: string | null }; expectedNextGameId?: string | null; preferenceCandidates?: string[]; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
+  | { type: 'finish' | 'start'; id: string; gameId: string; reshuffle?: { revision: number; changes: QueueChange[] }; concurrentFinish?: { revision: number; following: string | null }; expectedNextGameId?: string | null; preferenceCandidates?: string[]; automaticRepair?: { revision: number; changes: QueueChange[] }; at?: number; displayCourt?: number; replacements?: Array<{ replacee: string; replacer: string }> }
   | { type: 'finish_all'; id: string; at: number; gameIds: string[] }
   | { type: 'start_timers'; id: string; at: number; gameIds: string[] }
   | { type: 'undo'; id: string; target: string; at?: number; confirmDependents?: boolean };
@@ -337,5 +337,21 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
   data.receipts = [...(data.receipts ?? []), action.id].slice(-1000);
   data.revision = (current.revision ?? 0) + 1;
   data.schema = 3;
+  if (action.type === 'finish' && action.automaticRepair?.revision === (current.revision ?? 0)) {
+    const finished = data.actions?.at(-1);
+    const changes = action.automaticRepair.changes;
+    const first = changes[0];
+    const head = firstQueuedSharedGame(current, current.runtime?.live ?? [], current.runtime?.completed ?? []);
+    if (finished?.id === action.id && !finished.promoted?.length && first && head
+      && first.slot === head.slot && first.court - 1 === head.court
+      && changes.every(change => !current.scores?.['s' + change.slot + 'c' + (change.court - 1)])) {
+      const repaired = applySharedAction(data, {
+        type: 'start', id: action.id + ':repair', gameId: sharedGameId(data, first.slot, first.court - 1),
+        at: action.at, displayCourt: finished.game.displayCourt ?? finished.game.court,
+        reshuffle: { revision: data.revision, changes },
+      });
+      if (repaired) return { ...repaired, revision: data.revision, receipts: data.receipts };
+    }
+  }
   return data;
 }

@@ -168,7 +168,14 @@ export async function verifyCo(newContext, baseUrl) {
   await finish(locked, 1);
   await expect(locked.getByRole('button', { name: 'Past games (3)', exact: true })).toBeVisible();
   assert.deepEqual(db.board.runtime.live.map(g => [g.slot, g.court]), [[otherCourt.slot, otherCourt.court], [3, 1]]);
+  const blocked = db.board.slots[2].c[0].flat();
+  await finish(locked, 1);
+  await expect(locked.getByRole('button', { name: 'Past games (4)', exact: true })).toBeVisible();
+  assert.deepEqual(db.board.runtime.live.map(g => [g.slot, g.court]), [[otherCourt.slot, otherCourt.court], [3, 0]]);
+  assert.notDeepEqual(db.board.slots[2].c[0].flat(), blocked);
+  const liveNames = db.board.runtime.live.flatMap(g => db.board.slots[g.slot - 1].c[g.court].flat());
+  assert.equal(new Set(liveNames).size, 8);
   assert.deepEqual(errors, []);
   for (const p of [a, b, locked]) await p.context().close();
-  console.log('PASS: two independent organizers finished different courts from the same queue head');
+  console.log('PASS: concurrent organizers, locked Finish and automatic queue repair');
 }

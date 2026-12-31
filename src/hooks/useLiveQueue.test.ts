@@ -133,6 +133,7 @@ describe('useLiveQueue future session changes with the real scheduler', () => {
     }
 
     act(() => result.current.patchState({
+      scores: { s2c0: { a: '1', b: '', applied: false, teamA: [], teamB: [] } },
       result: plan,
       liveGames: [
         { slot: 1, court: 0, displayCourt: 0 },

@@ -216,6 +216,8 @@ describe('BadmintonPlanner live game flow', () => {
 
     it('retains the last Start undo when a blocked finish decision is opened and canceled', async () => {
       const user = userEvent.setup();
+      // Keep a draft on the blocked game so these tests exercise manual review.
+      localStorage.setItem('bp-scores', JSON.stringify({ s2c0: { a: '1', b: '', applied: false } }));
       render(<BadmintonPlanner />);
       await startNextVisibleGame(user);
       await startNextVisibleGame(user);
@@ -246,6 +248,8 @@ describe('BadmintonPlanner live game flow', () => {
 
     it('previews a blocked queue without mutation and applies exactly the preview with one undo', async () => {
       const user = userEvent.setup();
+      // Keep a draft on the blocked game so these tests exercise manual review.
+      localStorage.setItem('bp-scores', JSON.stringify({ s2c0: { a: '1', b: '', applied: false } }));
       render(<BadmintonPlanner />);
       await startNextVisibleGame(user);
       await startNextVisibleGame(user);
@@ -282,6 +286,8 @@ describe('BadmintonPlanner live game flow', () => {
         plan.schedule[1] = makeSlot(2, [['P5', 'P9', 'P10', 'P11'], ['P1', 'P2', 'P3', 'P4']], ['P6', 'P7', 'P8', 'P12']);
         localStorage.setItem('bp-result', JSON.stringify(plan));
       }
+      // Keep a draft on the blocked game so these tests exercise manual review.
+      localStorage.setItem('bp-scores', JSON.stringify({ s2c0: { a: '1', b: '', applied: false } }));
       render(<BadmintonPlanner />);
       await startNextVisibleGame(user);
       await startNextVisibleGame(user);
@@ -1702,6 +1708,8 @@ describe('BadmintonPlanner live game flow', () => {
 
   it('promotes the first queued game with a substitution when its player is still live', async () => {
     const user = userEvent.setup();
+    // Keep a draft on the blocked game so these tests exercise manual review.
+    localStorage.setItem('bp-scores', JSON.stringify({ s2c0: { a: '1', b: '', applied: false } }));
     render(<BadmintonPlanner />);
 
     await startNextVisibleGame(user);
@@ -1774,6 +1782,8 @@ describe('BadmintonPlanner live game flow', () => {
     localStorage.setItem('bp-result', JSON.stringify(result));
     localStorage.setItem('bp-numCourts', JSON.stringify(3));
 
+    // Keep a draft on the blocked game so these tests exercise manual review.
+    localStorage.setItem('bp-scores', JSON.stringify({ s2c0: { a: '1', b: '', applied: false } }));
     render(<BadmintonPlanner />);
 
     await startNextVisibleGame(user);
@@ -1827,6 +1837,8 @@ describe('BadmintonPlanner live game flow', () => {
     localStorage.setItem('bp-result', JSON.stringify(result));
     localStorage.setItem('bp-numCourts', JSON.stringify(2));
 
+    // Keep a draft on the blocked game so these tests exercise manual review.
+    localStorage.setItem('bp-scores', JSON.stringify({ s2c0: { a: '1', b: '', applied: false } }));
     render(<BadmintonPlanner />);
 
     await startNextVisibleGame(user);
