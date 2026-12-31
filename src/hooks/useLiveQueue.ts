@@ -848,11 +848,42 @@ export function useLiveQueue({
     const extra = { ...pending.completionPatch };
     if (choice === 'substitute') {
       const lineup = names.map(name => players.find(player => player.name === name)!);
-      const schedule = result.schedule.map(slot => slot.slot !== chosen.slot ? slot : { ...slot, courts: slot.courts.map(
+      let schedule = result.schedule.map(slot => slot.slot !== chosen.slot ? slot : { ...slot, courts: slot.courts.map(
         (court, index) => index === chosen.court - 1 ? {
           ...court, teamA: [lineup[0]!, lineup[1]!] as Court['teamA'], teamB: [lineup[2]!, lineup[3]!] as Court['teamB'],
         } : court,
       ) });
+      const activeNames = new Set([...busy, ...names]);
+      const protectedGames = [...pending.nextLiveGames, ...pending.nextCompletedGames, { slot: chosen.slot, court: chosen.court - 1 }];
+      for (const { replacer } of choices ?? prompt.replacements) {
+        const target = schedule.flatMap(slot => slot.courts.map((court, index) => ({ slot, court, index })))
+          .find(item => item.slot.slot >= chosen.slot
+            && !protectedGames.some(game => game.slot === item.slot.slot && game.court === item.index)
+            && [...item.court.teamA, ...item.court.teamB].some(player => player.name === replacer));
+        if (!target || (extra.scores ?? scores)['s' + target.slot.slot + 'c' + target.index]) continue;
+        const assigned = new Set(target.slot.courts.flatMap(court => [...court.teamA, ...court.teamB].map(player => player.name)));
+        const remaining = [...target.court.teamA, ...target.court.teamB].filter(player => player.name !== replacer);
+        const substituted = players.find(player => player.name === replacer);
+        const candidate = players.filter(player => player.gender === substituted?.gender
+          && !assigned.has(player.name) && !activeNames.has(player.name) && !suspendedPlayerNames.includes(player.name)
+          && !unavailableAtSlot(player.name, target.slot.slot)
+          && !findCourtRestriction([...remaining.map(item => item.name), player.name], courtRestrictions))
+          .sort((a, b) => Math.abs((a.level ?? 3) - (substituted?.level ?? 3))
+            - Math.abs((b.level ?? 3) - (substituted?.level ?? 3)))[0];
+        if (!candidate) continue;
+        const replace = (team: Court['teamA']) => team.map(player => player.name === replacer ? candidate : player) as Court['teamA'];
+        schedule = schedule.map(slot => {
+          if (slot !== target.slot) return slot;
+          const courts = slot.courts.map((court, index) => index === target.index
+            ? { ...court, teamA: replace(court.teamA), teamB: replace(court.teamB) }
+            : court);
+          const playing = new Set(courts.flatMap(court => [...court.teamA, ...court.teamB].map(player => player.name)));
+          const sitting = slot.sitting.filter(player => !playing.has(player.name));
+          if (substituted && !playing.has(replacer) && !unavailableAtSlot(replacer, slot.slot)
+            && !sitting.some(player => player.name === replacer)) sitting.push(substituted);
+          return { ...slot, courts, sitting };
+        });
+      }
       overrideResult = { ...result, ...recomputeStats(schedule, players), preserveLineups: true };
       extra.scores = { ...(extra.scores ?? scores) };
       delete extra.scores[`s${chosen.slot}c${chosen.court - 1}`];

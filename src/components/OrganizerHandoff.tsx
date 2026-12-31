@@ -68,8 +68,8 @@ export default function OrganizerHandoff({ target, canExport, createSetup, onImp
     </section>}
     {error && <p role="alert" style={{color:C.amber,marginBottom:12}}>{error}</p>}
     {canExport && !target && <div style={{marginBottom:16}}>
-      <button style={button} disabled={creating} onClick={() => { void createLink(); }}>{creating ? 'Creating organizer transfer…' : 'Transfer organizer setup'}</button>
-      <span style={{display:'block',fontSize:12,color:C.textDim,marginTop:4}}>Move the full setup, including private levels, to your iPad as an independent copy.</span>
+      <button style={button} disabled={creating} onClick={() => { void createLink(); }}>{creating ? 'Creating organizer transfer…' : 'Copy setup and player bank'}</button>
+      <span style={{display:'block',fontSize:12,color:C.textDim,marginTop:4}}>Copy your full setup, including private levels, to another device or build.</span>
     </div>}
     {outgoingUrl && <section role="dialog" aria-label="Private organizer transfer" aria-modal="false" style={{background:C.card,border:`1px solid ${C.accent}`,padding:16,borderRadius:8,marginBottom:16}}>
       <h2 style={{fontSize:17}}>Private organizer transfer</h2>

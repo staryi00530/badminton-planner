@@ -13,7 +13,7 @@ it('creates a separate encrypted transfer link without exposing the key to stora
  vi.mocked(encryptOrganizerSetup).mockResolvedValue({envelope:{organizerTransfer:{ciphertext:'sealed'}},key:'private-key'});
  vi.mocked(createShare).mockResolvedValue('transfer-id');
  render(<OrganizerHandoff target={null} canExport createSetup={()=>setup} onImport={()=>true} onCancel={()=>{}} onCopy={()=>{}}/>);
- fireEvent.click(screen.getByRole('button',{name:'Transfer organizer setup'}));
+ fireEvent.click(screen.getByRole('button',{name:'Copy setup and player bank'}));
  await waitFor(()=>expect((screen.getByRole('textbox',{name:'Private transfer link'}) as HTMLInputElement).value).toContain('?transfer=transfer-id#key=private-key'));
  expect(JSON.stringify(vi.mocked(createShare).mock.calls)).not.toContain('private-key');
  expect(screen.getByRole('dialog',{name:'Private organizer transfer'})).toHaveTextContent('Anyone with this link');

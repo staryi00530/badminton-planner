@@ -1056,6 +1056,33 @@ export function* generateScheduleGen(
       }
       selected = courtGroups.flat();
     }
+    // Later variety adjustments can undo the earlier quality repair. Recheck
+    // the opening draw once every court has been assigned.
+    if (!isForcedSlot && slot === 0 && !busy.size && options.minimumMatchQuality !== undefined) {
+      const release = (index: number) => options.projectedReleaseByPlayer?.get(players[index]!.name) ?? 0;
+      retryLowQualityCourts(courtGroups, [], options.minimumMatchQuality, scoreTrial,
+        (a, b) => players[a]!.gender === players[b]!.gender && release(a) === release(b),
+        (before, after) => courtLevelSpan(after, players) <= Math.max(1, courtLevelSpan(before, players)) &&
+          !(options.courtRestrictions ?? []).some(([a, b]) => after.includes(a) && after.includes(b)));
+      if (courtGroups[0] && scoreTrial(courtGroups[0], courtGroups[0]) < options.minimumMatchQuality) {
+        const firstRelease = Math.max(...courtGroups[0].map(release));
+        // A small delay is acceptable for a materially better opening game.
+        // A game ready now keeps priority over one that still needs players.
+        const latestRelease = firstRelease > 0 && Number.isFinite(firstRelease) ? firstRelease + 10_000 : firstRelease;
+        let bestScore = options.minimumMatchQuality;
+        let better = -1;
+        for (const [index, group] of courtGroups.entries()) {
+          if (!Number.isFinite(latestRelease) || index === 0 || Math.max(...group.map(release)) > latestRelease) continue;
+          const score = scoreTrial(group, group);
+          if (score >= bestScore) {
+            better = index;
+            bestScore = score;
+          }
+        }
+        if (better > 0) courtGroups.unshift(...courtGroups.splice(better, 1));
+      }
+      selected = courtGroups.flat();
+    }
     repeatedCourts.length = 0;
     courtGroups.forEach((group, index) => {
       if (courtGroupHistory.has(groupKey(group))) repeatedCourts.push(index);

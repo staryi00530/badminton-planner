@@ -73,6 +73,22 @@ describe('shared session transactions', () => {
     expect(applySharedAction({ ...base, courtRestrictions: [['P0', 'P8']] }, start)?.runtime?.live).toHaveLength(1);
   });
 
+  it('repairs only the first pending appearance of a player substituted onto court', () => {
+    const base = session();
+    base.runtime = { live: [{ slot: 1, court: 1, displayCourt: 1 }], completed: [] };
+    base.p.push(['P12', 'M']);
+    base.slots.push({ s: 3, c: [[[8, 1], [2, 3]]], sit: [0] });
+    const action = { type: 'start' as const, id: 'sub', gameId: sharedGameId(base, 1, 0), displayCourt: 0,
+      replacements: [{ replacee: 'P0', replacer: 'P8' }] };
+    const saved = applySharedAction(base, action)!;
+    expect(saved.runtime?.live?.at(-1)?.players).toEqual(['P8', 'P1', 'P2', 'P3']);
+    expect(saved.slots[1]?.c[0]).toEqual([[12, 9], [10, 11]]);
+    expect(saved.slots[2]).toEqual(base.slots[2]);
+    expect(applySharedAction(saved, action)).toEqual(saved);
+    const restricted = applySharedAction({ ...base, q: [12] }, action)!;
+    expect(restricted.slots[1]).toEqual(base.slots[1]);
+  });
+
   it('finishes an existing game and skips a restricted upcoming court during promotion', () => {
     const base = { ...session(), courtRestrictions: [['P0', 'P1'], ['P8', 'P9']] as SharePayload['courtRestrictions'] };
     const next = applySharedAction(base, { type: 'finish', id: 'finish', gameId: sharedGameId(base, 1, 0) })!;

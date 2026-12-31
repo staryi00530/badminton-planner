@@ -123,12 +123,14 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
   const acknowledgeDuplicate = () => ({ ...current, receipts: [...(current.receipts ?? []), action.id], revision: (current.revision ?? 0) + 1 });
   const { boundary, capacity } = sharedCapacity(data, live, completed);
   const allowedCourt = (game: GameRef) => !findCourtRestriction(indices(data, game).map(i => data.p[i]?.[0] ?? ''), decoded.courtRestrictions);
+  const playerAvailable = (i: number, slot: number) => i >= 0 && i < data.p.length && !data.q?.includes(i)
+    && !data.runtime?.suspended?.includes(data.p[i]![0])
+    && (!data.availability?.[i] || (slot - 1 >= data.availability[i]!.from && slot - 1 <= data.availability[i]!.to
+      && !hasLeft(data.availability[i]!, Math.max(boundary, slot))));
   const available = (game: GameRef) => {
     const roster = indices(data, game);
-    return roster.length === 4 && new Set(roster).size === 4 && allowedCourt(game) && roster.every(i =>
-      i >= 0 && i < data.p.length && !data.q?.includes(i)
-      && !data.runtime?.suspended?.includes(data.p[i]![0])
-      && (!data.availability?.[i] || (game.slot - 1 >= data.availability[i]!.from && game.slot - 1 <= data.availability[i]!.to && !hasLeft(data.availability[i]!, Math.max(boundary, game.slot)))));
+    return roster.length === 4 && new Set(roster).size === 4 && allowedCourt(game)
+      && roster.every(i => playerAvailable(i, game.slot));
   };
   const hasConflict = (game: GameRef, others: GameRef[]) => {
     const roster = new Set(indices(data, game));
@@ -266,6 +268,30 @@ export function applySharedAction(current: SharePayload | null, action: SharedAc
       if (lane == null || lane < 0 || lane >= capacity || used.has(lane)) return null;
       const started = { ...game, ...activation, id: sharedGameId(data, game.slot, game.court), displayCourt: lane, players: indices(data, game).map(i => data.p[i]![0]) };
       live = [...live, started];
+      // Repair one upcoming appearance per substitute without changing queue order.
+      if (action.replacements?.length) {
+        const busy = new Set(live.flatMap(ref => indices(data, ref)));
+        const protectedGames = [...live, ...completed];
+        const pending = data.slots.flatMap(slot => slot.c.map((_, court) => ({ slot: slot.s, court })))
+          .filter(ref => ref.slot >= game.slot && !protectedGames.some(item => same(item, ref)));
+        for (const { replacer } of action.replacements) {
+          const index = data.p.findIndex(player => player[0] === replacer);
+          const next = pending.find(ref => indices(data, ref).includes(index));
+          if (!next || data.scores?.['s' + next.slot + 'c' + next.court]) continue;
+          const slot = data.slots.find(item => item.s === next.slot)!;
+          const assigned = new Set(slot.c.flat(2));
+          const court = slot.c[next.court]!;
+          const lineup = court.flat().filter(player => player !== index);
+          const replacement = data.p.findIndex((player, i) =>
+            player[1] === data.p[index]![1] && !assigned.has(i) && !busy.has(i) && playerAvailable(i, next.slot)
+            && !findCourtRestriction([...lineup, i].map(id => data.p[id]![0]), decoded.courtRestrictions));
+          if (replacement < 0) continue;
+          slot.c[next.court] = court.map(team => team.map(i => i === index ? replacement : i));
+          const stillAssigned = new Set(slot.c.flat(2));
+          slot.sit = (slot.sit ?? []).filter(i => !stillAssigned.has(i));
+          if (!stillAssigned.has(index) && playerAvailable(index, next.slot) && !slot.sit.includes(index)) slot.sit.push(index);
+        }
+      }
       // An explicitly accepted substitution fills the free lane left by this Finish.
       const priorFinish = [...history].reverse().find(item => !item.batch && (item.game.displayCourt ?? item.game.court) === lane && !(item.promoted?.length) && completed.some(done => same(done, item.game)));
       if (priorFinish) data.actions = history.map(item => item.id === priorFinish.id ? { ...item, promoted: [started] } : item);

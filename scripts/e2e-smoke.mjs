@@ -355,7 +355,7 @@ async function verifyOrganizerHandoff(newContext) {
     {startedAt:timerEpoch,completedAt:timerEpoch+45000,durationMs:45000});
   assert.equal(await waitingPanel(source).locator('tbody tr td:last-child').evaluateAll(cells=>cells.reduce((sum,cell)=>sum+Number(cell.textContent),0)),4);
   await source.getByRole('button',{name:'Setup',exact:true}).click();
-  await source.getByRole('button',{name:'Transfer organizer setup',exact:true}).click();
+  await source.getByRole('button',{name:'Copy setup and player bank',exact:true}).click();
   const field=source.getByRole('textbox',{name:'Private transfer link',exact:true});await expect(field).toBeVisible();
   const transferUrl=await field.inputValue();const key=new URL(transferUrl).hash;
   assert.ok(key.startsWith('#key='));assert.equal(new URL(transferUrl).searchParams.has('key'),false);

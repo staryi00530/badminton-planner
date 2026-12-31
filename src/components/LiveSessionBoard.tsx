@@ -105,6 +105,8 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
   }).filter(lane => lane.index < upcomingCapacity || lane.current);
   const upcoming = pending.slice(readyGames.length);
   const nextGames = upcoming.slice(0, capacity);
+  const blockedHead = nextGames[0] && waitingReason(nextGames[0]);
+  const nextPlayable = blockedHead ? upcoming.find(game => !waitingReason(game)) : undefined;
   const futureGames = upcoming.slice(capacity);
   const futureSlots = [...new Set(futureGames.map(game => game.slot.slot))];
   const ready = lanes.find(lane => lane.status === 'Ready');
@@ -292,6 +294,11 @@ export default function LiveSessionBoard(props: LiveSessionBoardProps) {
     {(nextGames.length > 0 || (upcomingSlot && upcomingSlot.courts.length < capacity)) && <section className="match-center-next" style={{ marginBottom: 18 }}>
       <h3 style={{ fontSize: 14, margin: '0 0 10px' }}>Next game</h3>
       {nextGames.length > 0 && <p style={{ fontSize: 12, color: C.textMuted }}>The first lineup goes to whichever court finishes next. If blocked, you choose how to proceed.</p>}
+      {blockedHead && <p style={{ fontSize: 12, color: C.amber }}>
+        First in queue is blocked. {nextPlayable
+          ? 'Next playable option is slot ' + nextPlayable.slot.slot + ', scheduled court ' + courtNumber(nextPlayable.court) + '.'
+          : 'No other queued lineup is currently playable.'}
+      </p>}
       {upcomingSlot && upcomingSlot.courts.length < capacity && <p role="status" style={{ color: C.amber, fontSize: 12 }}>Slot {upcomingSlot.slot}: fewer than four eligible players are available for every planned court. Current games remain on court.</p>}
       <div className="schedule-grid court-row">{nextGames.map(game => <ScheduleGame key={key(game.slot.slot, game.court)} props={gameProps} game={game} sessionActions waitingReason={waitingReason(game)} />)}</div>
     </section>}
